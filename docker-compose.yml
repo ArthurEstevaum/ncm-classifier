@@ -1,0 +1,12 @@
+services:
+  vector-db:
+    image: pgvector/pgvector:pg17
+    volumes:
+      - ingestion_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    environment:
+      - POSTGRES_PASSWORD=postgres
+volumes:
+  ingestion_data:
+    driver: local
