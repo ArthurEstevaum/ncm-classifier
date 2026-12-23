@@ -1,4 +1,5 @@
 import Config
+config :ncm_classifier, Oban, testing: :manual
 
 # Configure your database
 #

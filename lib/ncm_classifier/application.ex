@@ -10,6 +10,7 @@ defmodule NcmClassifier.Application do
     children = [
       NcmClassifierWeb.Telemetry,
       NcmClassifier.Repo,
+      {Oban, Application.fetch_env!(:ncm_classifier, Oban)},
       {DNSCluster, query: Application.get_env(:ncm_classifier, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: NcmClassifier.PubSub},
       # Start a worker by calling: NcmClassifier.Worker.start_link(arg)
