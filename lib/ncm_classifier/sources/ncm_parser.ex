@@ -13,6 +13,7 @@ defmodule NcmClassifier.Sources.NcmParser do
   """
 
   alias NcmClassifier.DateRange
+  alias NcmClassifier.Nomenclature.NcmCodeNormalizer
 
   @open_ended "31/12/9999"
   @declared_date ~r"(\d{2}/\d{2}/\d{4})"
@@ -35,7 +36,10 @@ defmodule NcmClassifier.Sources.NcmParser do
     end
   end
 
-  def parse_header(_payload), do: {:error, {:malformed_header, :missing_keys}}
+  def parse_header(payload) when is_map(payload),
+    do: {:error, {:malformed_header, :missing_keys, Map.keys(payload)}}
+
+  def parse_header(payload), do: {:error, {:malformed_header, :not_a_map, payload}}
 
   @doc """
   Transforma os itens do arquivo nas linhas prontas para `Repo.insert_all/3`.
@@ -79,7 +83,7 @@ defmodule NcmClassifier.Sources.NcmParser do
          now
        )
        when is_binary(code) and is_binary(description) and is_binary(act_type) do
-    with {:ok, normalized_code} <- normalize_code(code),
+    with {:ok, normalized_code} <- NcmCodeNormalizer.normalize_code(code),
          {:ok, valid_period} <- parse_period(raw_start, raw_end),
          {:ok, act_number} <- parse_integer(raw_number, :act_number),
          {:ok, act_year} <- parse_integer(raw_year, :act_year) do
@@ -106,19 +110,6 @@ defmodule NcmClassifier.Sources.NcmParser do
 
   defp parse_item(item, _data_load_id, _now),
     do: {:error, {:malformed_item, :not_a_map, item}}
-
-  # `01.01` e `0101.21.00` viram `0101` e `01012100`. Sem os pontos, todo
-  # ancestral de um código é prefixo literal dele, e a hierarquia inteira passa
-  # a ser consultável com `LIKE`. O original pontuado continua no `payload`.
-  defp normalize_code(code) do
-    normalized = String.replace(code, ".", "")
-
-    if normalized != "" and String.match?(normalized, ~r/^\d+$/) do
-      {:ok, normalized}
-    else
-      {:error, {:invalid_code, code}}
-    end
-  end
 
   # A convenção de inclusividade mora no `Ecto.Type`, não aqui: o parser só
   # traduz o sentinela da fonte para `nil` e deixa o tipo montar o intervalo.

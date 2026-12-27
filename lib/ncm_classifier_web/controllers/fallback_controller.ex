@@ -1,0 +1,27 @@
+defmodule NcmClassifierWeb.FallbackController do
+  use NcmClassifierWeb, :controller
+
+  require Logger
+
+  @impl true
+  def call(conn, {:error, {:invalid_code, _}}) do
+    conn |> put_status(:bad_request) |> json(%{error: "Provided code is not valid"})
+  end
+
+  def call(conn, {:error, :invalid_date}) do
+    conn |> put_status(:bad_request) |> json(%{error: "Provided date is invalid"})
+  end
+
+  def call(conn, {:error, :not_found}) do
+    conn |> put_status(:not_found) |> json(%{error: "Wanted resource was not found."})
+  end
+
+  def call(conn, {:error, :no_data_loaded}) do
+    conn |> put_status(:service_unavailable) |> json(%{error: "Service has no data loaded"})
+  end
+
+  def call(conn, {:error, reason}) do
+    Logger.log(:error, "#{inspect(reason)}")
+    conn |> put_status(:internal_server_error) |> json(%{error: "Unknown error"})
+  end
+end

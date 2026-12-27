@@ -1,6 +1,10 @@
 import Config
 config :ncm_classifier, Oban, testing: :manual
 
+# Faz o Req resolver as requisições pelos stubs de `Req.Test` em vez da rede.
+# Cada teste registra o seu com `Req.Test.stub(NcmClassifier.Adapters.NcmHttp, fun)`.
+config :ncm_classifier, :ncm_req_options, plug: {Req.Test, NcmClassifier.Adapters.NcmHttp}
+
 # Configure your database
 #
 # The MIX_TEST_PARTITION environment variable can be used

@@ -51,7 +51,8 @@ defmodule NcmClassifier.MixProject do
       {:bandit, "~> 1.5"},
       {:req, "~> 0.7.5"},
       {:oban, "~> 2.23"},
-      {:igniter, "0.9.0", only: [:dev]}
+      {:igniter, "0.9.0", only: [:dev]},
+      {:mox, "~> 0.5.1", only: [:test]}
     ]
   end
 

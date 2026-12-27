@@ -19,6 +19,7 @@ config :ncm_classifier,
   ecto_repos: [NcmClassifier.Repo],
   generators: [timestamp_type: :utc_datetime]
 
+
 # Configures the endpoint
 config :ncm_classifier, NcmClassifierWeb.Endpoint,
   url: [host: "localhost"],

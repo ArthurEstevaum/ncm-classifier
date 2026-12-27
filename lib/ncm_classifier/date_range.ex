@@ -57,4 +57,27 @@ defmodule NcmClassifier.DateRange do
   end
 
   def dump(_), do: :error
+
+  @doc """
+  Devolve o intervalo como um leitor o entende: duas datas **inclusivas**, com
+  `nil` no lugar de limite aberto.
+
+  É o inverso da convenção aplicada no `cast/1`. Como o range é armazenado
+  semiaberto (`[)`), o `upper` guardado é o dia *seguinte* ao último dia de
+  vigência — a subtração de um dia acontece aqui, e só aqui, para que nenhum
+  consumidor precise conhecer a convenção.
+
+  Um intervalo vazio não tem fronteiras inclusivas e levanta: ele é proibido
+  pela check constraint e recusado no `load/1`, então chegar aqui é defeito.
+  """
+  @spec to_bounds(Postgrex.Range.t()) :: {Date.t() | nil, Date.t() | nil}
+  def to_bounds(%Postgrex.Range{lower: lower, upper: upper}) do
+    {inclusive_lower(lower), inclusive_upper(upper)}
+  end
+
+  defp inclusive_lower(:unbound), do: nil
+  defp inclusive_lower(%Date{} = date), do: date
+
+  defp inclusive_upper(:unbound), do: nil
+  defp inclusive_upper(%Date{} = date), do: Date.add(date, -1)
 end

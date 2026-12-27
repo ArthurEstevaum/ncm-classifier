@@ -5,7 +5,9 @@ defmodule NcmClassifierWeb.Router do
     plug :accepts, ["json"]
   end
 
-  scope "/api", NcmClassifierWeb do
+  scope "/api/v1", NcmClassifierWeb do
     pipe_through :api
+
+    get "/ncm/:code", NcmController, :show
   end
 end
