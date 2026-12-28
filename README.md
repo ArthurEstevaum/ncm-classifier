@@ -1,5 +1,7 @@
 # ncm-classifier
 
+[![CI](https://github.com/ArthurEstevaum/ncm-classifier/actions/workflows/ci.yml/badge.svg)](https://github.com/ArthurEstevaum/ncm-classifier/actions/workflows/ci.yml)
+
 A Brazilian tax-code API in Elixir that answers **from a specific edition of an official source**, and says which one.
 
 Given a product description in Portuguese, it will classify it into an NCM code using retrieval over the official sources, cite the passages it used, and resolve the IPI rate for a given date. Every answer carries the edition of the source it came from, so the claim can be checked against the act it cites.
@@ -177,11 +179,11 @@ Four things are deliberate here.
 - `GET /api/v1/ncm/:code` with date-aware validity and source provenance
 - Overlapping validity forbidden by an exclusion constraint, not by application code
 - Ingestion failures classified into retry / cancel / nothing-to-do across nine distinct cases
+- 84 tests across five layers — pure parser, context, schema/migration seam, worker, and HTTP contract
+- CI on every push, running `mix ci`: compile with warnings as errors, formatting, unused deps, tests
 
 **Next**
 
-- Test suite in ExUnit, including a regression test for the overlap constraint
-- CI running `mix precommit`
 - TIPI ingestion and a pure tax engine for IPI rates by date
 - `/compat` endpoints mirroring BrasilAPI's NCM shape, with contract tests and a staged routing flag
 - Chunking, embeddings and hybrid retrieval; answers with citations and an explicit "unsupported" result
