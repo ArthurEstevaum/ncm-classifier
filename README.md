@@ -1,6 +1,10 @@
 # ncm-classifier
 
 [![CI](https://github.com/ArthurEstevaum/ncm-classifier/actions/workflows/ci.yml/badge.svg)](https://github.com/ArthurEstevaum/ncm-classifier/actions/workflows/ci.yml)
+[![Elixir](https://img.shields.io/badge/elixir-1.20-4B275F?logo=elixir&logoColor=white)](https://elixir-lang.org)
+[![Phoenix](https://img.shields.io/badge/phoenix-1.8-FD4F00?logo=phoenixframework&logoColor=white)](https://www.phoenixframework.org)
+[![PostgreSQL](https://img.shields.io/badge/postgres-17%20%2B%20pgvector-336791?logo=postgresql&logoColor=white)](https://github.com/pgvector/pgvector)
+[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 A Brazilian tax-code API in Elixir that answers **from a specific edition of an official source**, and says which one.
 
