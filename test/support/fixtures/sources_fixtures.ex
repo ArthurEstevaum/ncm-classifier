@@ -61,7 +61,8 @@ defmodule NcmClassifier.SourcesFixtures do
   O `checksum` é único por chamada, para um teste não esbarrar na idempotência
   sem querer. Para testar justamente a reingestão, reutilize o mesmo snapshot.
 
-  Os itens vão em `items:`; qualquer campo da struct pode ser sobrescrito.
+  Os itens vão em `items:` e viram o `body` como JSON encodado — o Snapshot
+  carrega bytes, não mapa. Qualquer campo da struct pode ser sobrescrito.
 
       snapshot_fixture(items: [ncm_item(%{"Codigo" => "01"})])
   """
@@ -69,16 +70,16 @@ defmodule NcmClassifier.SourcesFixtures do
     attrs = Map.new(attrs)
     {items, attrs} = Map.pop(attrs, :items, [ncm_item()])
 
+    body = Jason.encode!(ncm_payload(items))
+
     struct(
       %Snapshot{
         source: :ncm,
         source_url: "https://example.test/ncm.json",
-        byte_size: 1_024,
+        body: body,
+        byte_size: byte_size(body),
         checksum: "checksum-#{System.unique_integer([:positive])}",
-        downloaded_at: now(),
-        declared_act: "Resolução Gecex nº 948/2026",
-        declared_valid_on: ~D[2026-12-23],
-        payload: ncm_payload(items)
+        downloaded_at: now()
       },
       attrs
     )

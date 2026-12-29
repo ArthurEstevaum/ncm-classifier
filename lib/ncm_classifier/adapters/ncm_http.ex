@@ -1,5 +1,17 @@
 defmodule NcmClassifier.Adapters.NcmHttp do
-  alias NcmClassifier.Sources.NcmParser
+  @moduledoc """
+  Baixa a tabela NCM do Portal Único Siscomex.
+
+  Faz HTTP e nada mais: busca, confere que o servidor devolveu o que foi pedido,
+  e carimba o download com checksum, tamanho e instante. **Não decodifica o JSON
+  e não interpreta o conteúdo** — isso é trabalho do parser, que é quem conhece o
+  formato da fonte.
+
+  O checksum é calculado sobre os bytes crus, por isso `decode_body: false`: um
+  mapa reserializado não reproduz os bytes originais, e a idempotência da
+  ingestão depende de o checksum ser estável.
+  """
+
   alias NcmClassifier.Sources.Snapshot
 
   @ncm_endpoint "https://portalunico.siscomex.gov.br/classif/api/publico/nomenclatura/download/json"
@@ -8,24 +20,15 @@ defmodule NcmClassifier.Adapters.NcmHttp do
   def get_ncm_data() do
     with {:ok, response} <- Req.get(create_request()),
          :ok <- validate_response_status(response.status),
-         :ok <- cancel_if_not_json_response(response.headers),
-         {:ok, result} <- Jason.decode(response.body),
-         {:ok, %{declared_act: declared_act, declared_valid_on: declared_valid_on}} <-
-           NcmParser.parse_header(result) do
-      byte_size = byte_size(response.body)
-      checksum = :crypto.hash(:sha256, response.body) |> Base.encode16(case: :lower)
-      downloaded_at = DateTime.utc_now()
-
+         :ok <- validate_content_type(response.headers) do
       {:ok,
        %Snapshot{
-         byte_size: byte_size,
-         checksum: checksum,
-         downloaded_at: downloaded_at,
-         declared_act: declared_act,
-         declared_valid_on: declared_valid_on,
-         payload: result,
          source: :ncm,
-         source_url: @ncm_endpoint
+         source_url: @ncm_endpoint,
+         body: response.body,
+         byte_size: byte_size(response.body),
+         checksum: :crypto.hash(:sha256, response.body) |> Base.encode16(case: :lower),
+         downloaded_at: DateTime.utc_now()
        }}
     end
   end
@@ -45,12 +48,13 @@ defmodule NcmClassifier.Adapters.NcmHttp do
     |> Req.new()
   end
 
-  defp cancel_if_not_json_response(%{"content-type" => ["application/json"]}), do: :ok
+  defp validate_content_type(%{"content-type" => [type | _]}) do
+    if String.starts_with?(type, "application/json"),
+      do: :ok,
+      else: {:error, :invalid_response_type}
+  end
 
-  defp cancel_if_not_json_response(%{"content-type" => ["application/json; charset=utf-8"]}),
-    do: :ok
-
-  defp cancel_if_not_json_response(_), do: {:error, :invalid_response_type}
+  defp validate_content_type(_headers), do: {:error, :invalid_response_type}
 
   defp validate_response_status(200), do: :ok
   defp validate_response_status(404), do: {:error, :url_not_found}

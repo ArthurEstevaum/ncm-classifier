@@ -26,7 +26,7 @@ defmodule NcmClassifier.MixProject do
 
   def cli do
     [
-      preferred_envs: [precommit: :test]
+      preferred_envs: [precommit: :test, ci: :test]
     ]
   end
 
@@ -73,9 +73,9 @@ defmodule NcmClassifier.MixProject do
       "ecto.setup": ["ecto.create", "ecto.migrate", "run priv/repo/seeds.exs"],
       "ecto.reset": ["ecto.drop", "ecto.setup"],
       test: ["ecto.create --quiet", "ecto.migrate --quiet", "test"],
-      precommit: ["compile --warning-as-errors", "deps.unlock --unused", "format", "test"],
+      precommit: ["compile --warnings-as-errors", "deps.unlock --unused", "format", "test"],
       ci: [
-        "compile --warning-as-errors",
+        "compile --warnings-as-errors",
         "deps.unlock --check-unused",
         "format --check-formatted",
         "test"

@@ -9,5 +9,6 @@ defmodule NcmClassifierWeb.Router do
     pipe_through :api
 
     get "/ncm/:code", NcmController, :show
+    get "/ipi/:code", TipiController, :show
   end
 end

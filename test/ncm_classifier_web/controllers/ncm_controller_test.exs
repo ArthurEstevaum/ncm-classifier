@@ -76,14 +76,14 @@ defmodule NcmClassifierWeb.NcmControllerTest do
       # 2026-12-31, que é o último dia em que o código de fato vale.
       seed_code(%{valid_from: ~D[2026-01-01], valid_until: ~D[2026-12-31]})
 
-      body = conn |> get("#{@path}/01012100?data=2026-06-01") |> json_response(200)
+      body = conn |> get("#{@path}/01012100?date=2026-06-01") |> json_response(200)
 
       assert body["valid_from"] == "2026-01-01"
       assert body["valid_until"] == "2026-12-31"
     end
   end
 
-  describe "GET /api/v1/ncm/:code — o parâmetro data" do
+  describe "GET /api/v1/ncm/:code — o parâmetro date" do
     test "sem o parâmetro, responde pela vigência de hoje", %{conn: conn} do
       seed_code(%{valid_from: Date.add(Date.utc_today(), -1)})
 
@@ -93,37 +93,37 @@ defmodule NcmClassifierWeb.NcmControllerTest do
     test "numa data fora da vigência, 404", %{conn: conn} do
       seed_code(%{valid_from: ~D[2026-01-01], valid_until: ~D[2026-12-31]})
 
-      assert conn |> get("#{@path}/01012100?data=2025-06-01") |> json_response(404)
+      assert conn |> get("#{@path}/01012100?date=2025-06-01") |> json_response(404)
     end
 
     test "no último dia de vigência ainda responde 200", %{conn: conn} do
       seed_code(%{valid_from: ~D[2026-01-01], valid_until: ~D[2026-12-31]})
 
-      assert conn |> get("#{@path}/01012100?data=2026-12-31") |> json_response(200)
+      assert conn |> get("#{@path}/01012100?date=2026-12-31") |> json_response(200)
     end
 
     test "no dia seguinte ao fim da vigência, 404", %{conn: conn} do
       seed_code(%{valid_from: ~D[2026-01-01], valid_until: ~D[2026-12-31]})
 
-      assert conn |> get("#{@path}/01012100?data=2027-01-01") |> json_response(404)
+      assert conn |> get("#{@path}/01012100?date=2027-01-01") |> json_response(404)
     end
 
     test "data fora do formato ISO 8601, 400", %{conn: conn} do
       seed_code()
 
-      assert conn |> get("#{@path}/01012100?data=banana") |> json_response(400)
+      assert conn |> get("#{@path}/01012100?date=banana") |> json_response(400)
     end
 
     test "data inexistente no calendário, 400", %{conn: conn} do
       seed_code()
 
-      assert conn |> get("#{@path}/01012100?data=2026-02-30") |> json_response(400)
+      assert conn |> get("#{@path}/01012100?date=2026-02-30") |> json_response(400)
     end
 
     test "data vazia é erro, não silenciosamente hoje", %{conn: conn} do
       seed_code()
 
-      assert conn |> get("#{@path}/01012100?data=") |> json_response(400)
+      assert conn |> get("#{@path}/01012100?date=") |> json_response(400)
     end
   end
 

@@ -4,8 +4,11 @@ defmodule NcmClassifier.SourcesTest do
   alias NcmClassifier.Nomenclature.NcmCode
   alias NcmClassifier.Sources
   alias NcmClassifier.Sources.DataLoad
+  alias NcmClassifier.Taxation.TipiEntry
+  alias NcmClassifier.Taxation.TipiNote
 
   import NcmClassifier.SourcesFixtures
+  import NcmClassifier.TipiFixtures
 
   @previous_datetime ~U[2026-12-01 07:35:42Z]
   @current_datetime ~U[2026-12-26 07:35:42Z]
@@ -168,7 +171,12 @@ defmodule NcmClassifier.SourcesTest do
 
       assert data_load.source == :ncm
       assert data_load.checksum == snapshot.checksum
-      assert data_load.declared_act == snapshot.declared_act
+
+      # A proveniência não vem do snapshot — ele só carrega bytes. Ela é
+      # derivada do cabeçalho do arquivo pelo parser, e esta asserção é o que
+      # prova que a derivação aconteceu.
+      assert data_load.declared_act == "Resolução Gecex nº 948/2026"
+      assert data_load.declared_valid_on == ~D[2026-12-23]
       assert data_load.record_count == 2
       assert %DateTime{} = data_load.completed_at
 
@@ -231,6 +239,178 @@ defmodule NcmClassifier.SourcesTest do
 
       assert data_load.record_count == count
       assert Repo.aggregate(NcmCode, :count) == count
+    end
+  end
+
+  describe "ingest_tipi/1" do
+    test "Grava os lançamentos dos capítulos no escopo e conclui a carga" do
+      assert {:ok, data_load} = Sources.ingest_tipi(tipi_snapshot_fixture())
+
+      assert data_load.source == :tipi
+      assert data_load.declared_act == "Decreto nº 11.158, de 29 de julho de 2022"
+      assert %DateTime{} = data_load.completed_at
+      assert data_load.record_count == Repo.aggregate(TipiEntry, :count)
+    end
+
+    test "A TIPI não declara vigência, então declared_valid_on fica nulo" do
+      # Assimetria real entre fontes: o JSON da NCM diz "Vigente em 23/12/2026";
+      # o DOCX da TIPI não diz nada sobre qual edição ele é.
+      assert {:ok, data_load} = Sources.ingest_tipi(tipi_snapshot_fixture())
+
+      assert data_load.declared_valid_on == nil
+      assert data_load.amending_acts != nil
+    end
+
+    test "Traduz os três estados da alíquota para as duas colunas" do
+      rows = [
+        {"NCM", "DESCRIÇÃO", "ALÍQUOTA (%)"},
+        {"2201", "posição", ""},
+        {"2201.10.00", "com alíquota", "2,6"},
+        {"2201.90.00", "não tributado", "NT"}
+      ]
+
+      assert {:ok, load} = Sources.ingest_tipi(tipi_snapshot_fixture(chapters: [{22, rows}]))
+
+      entries =
+        Repo.all(from e in TipiEntry, where: e.data_load_id == ^load.id, order_by: e.sequence)
+
+      assert [position, rated, not_taxed] = entries
+
+      assert position.rate == nil and position.not_taxed == false
+      assert Decimal.equal?(rated.rate, Decimal.new("2.6")) and rated.not_taxed == false
+      assert not_taxed.rate == nil and not_taxed.not_taxed == true
+    end
+
+    test "Enumera a sequência na ordem do documento" do
+      assert {:ok, load} = Sources.ingest_tipi(tipi_snapshot_fixture())
+
+      sequences =
+        Repo.all(from e in TipiEntry, where: e.data_load_id == ^load.id, select: e.sequence)
+
+      assert Enum.sort(sequences) == Enum.to_list(1..length(sequences))
+    end
+
+    test "Ingerir a mesma edição de novo devolve {:error, :already_loaded}" do
+      snapshot = tipi_snapshot_fixture()
+
+      assert {:ok, _} = Sources.ingest_tipi(snapshot)
+      assert Sources.ingest_tipi(snapshot) == {:error, :already_loaded}
+
+      assert Repo.aggregate(DataLoad, :count) == 1
+    end
+
+    test "Documento malformado aborta: nem carga nem lançamentos" do
+      snapshot = tipi_snapshot_fixture(body: "isto não é um docx")
+
+      assert {:error, {:malformed_docx, _}} = Sources.ingest_tipi(snapshot)
+
+      assert Repo.aggregate(DataLoad, :count) == 0
+      assert Repo.aggregate(TipiEntry, :count) == 0
+    end
+
+    test "Uma linha malformada aborta a ingestão inteira" do
+      rows = [{"NCM", "DESCRIÇÃO", "ALÍQUOTA (%)"}, {"2201.10.00", "x", "kPa"}]
+
+      assert {:error, {:malformed_row, 22, _, {:invalid_rate, "kPa"}}} =
+               Sources.ingest_tipi(tipi_snapshot_fixture(chapters: [{22, rows}]))
+
+      assert Repo.aggregate(DataLoad, :count) == 0
+    end
+  end
+
+  describe "ingest_tipi/1 — as notas" do
+    defp with_notes(chapter, blocks) do
+      tipi_snapshot_fixture(
+        chapters: [],
+        extra_body:
+          paragraph("Capítulo #{chapter}") <>
+            Enum.map_join(blocks, &paragraph/1) <>
+            rate_table([{"NCM", "DESCRIÇÃO", "ALÍQUOTA (%)"}, {"#{chapter}01", "x", "5"}])
+      )
+    end
+
+    test "grava as notas junto com os lançamentos, na mesma carga" do
+      snapshot =
+        with_notes(22, ["Notas.", "1.-O presente Capítulo não compreende: a)água do mar."])
+
+      assert {:ok, load} = Sources.ingest_tipi(snapshot)
+
+      entries = Repo.aggregate(from(e in TipiEntry, where: e.data_load_id == ^load.id), :count)
+      notes = Repo.aggregate(from(n in TipiNote, where: n.data_load_id == ^load.id), :count)
+
+      assert entries == 1
+      assert notes == 1
+
+      # `record_count` é o total que a carga produziu, nas duas tabelas. Se as
+      # duas somas divergirem, alguma escrita não aterrissou.
+      assert load.record_count == entries + notes
+    end
+
+    test "a nota chega com a citação montável" do
+      snapshot = with_notes(22, ["Notas.", "1.-Uma regra qualquer."])
+
+      assert {:ok, load} = Sources.ingest_tipi(snapshot)
+
+      note = Repo.one(from n in TipiNote, where: n.data_load_id == ^load.id)
+
+      assert note.kind == :chapter
+      assert note.chapter == 22
+      assert note.number == "1"
+      assert TipiNote.citation(note) == "Capítulo 22, Nota 1"
+    end
+
+    test "nota de seção é gravada sem capítulo" do
+      snapshot =
+        tipi_snapshot_fixture(
+          chapters: [],
+          extra_body:
+            paragraph("Seção IV") <>
+              paragraph("Notas.") <>
+              paragraph("1.-Regra de seção.") <>
+              paragraph("Capítulo 22") <>
+              rate_table([{"NCM", "DESCRIÇÃO", "ALÍQUOTA (%)"}, {"2201", "x", "5"}])
+        )
+
+      assert {:ok, load} = Sources.ingest_tipi(snapshot)
+
+      note = Repo.one(from n in TipiNote, where: n.data_load_id == ^load.id)
+
+      assert note.kind == :section
+      assert note.section == "IV"
+      assert note.chapter == nil
+      assert TipiNote.citation(note) == "Seção IV, Nota 1"
+    end
+
+    test "as notas são de todos os capítulos, não só dos que têm alíquota" do
+      # As alíquotas são parciais por escopo; as notas são completas, porque
+      # metade do valor de uma nota está no que ela aponta — a exclusão
+      # "água do mar (posição 25.01)" só resolve se a nota do 25 existir.
+      snapshot =
+        tipi_snapshot_fixture(
+          chapters: [],
+          extra_body:
+            paragraph("Capítulo 25") <>
+              paragraph("Notas.") <>
+              paragraph("1.-Regra do capítulo 25, fora do escopo de alíquotas.") <>
+              rate_table([{"NCM", "DESCRIÇÃO", "ALÍQUOTA (%)"}, {"2501", "Sal", "0"}])
+        )
+
+      assert {:ok, load} = Sources.ingest_tipi(snapshot)
+
+      # 25 não está em @tipi_chapters, então não há lançamento...
+      assert Repo.aggregate(from(e in TipiEntry, where: e.data_load_id == ^load.id), :count) == 0
+
+      # ...mas a nota dele está lá.
+      assert [%{chapter: 25}] = Repo.all(from n in TipiNote, where: n.data_load_id == ^load.id)
+    end
+
+    test "notas com a mesma citação e textos diferentes abortam a ingestão" do
+      snapshot = with_notes(22, ["Notas.", "1.-Uma coisa.", "Notas.", "1.-Outra coisa."])
+
+      assert {:error, {:conflicting_notes, _}} = Sources.ingest_tipi(snapshot)
+
+      assert Repo.aggregate(DataLoad, :count) == 0
+      assert Repo.aggregate(TipiNote, :count) == 0
     end
   end
 end

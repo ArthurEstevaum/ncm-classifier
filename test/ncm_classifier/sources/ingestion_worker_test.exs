@@ -20,8 +20,10 @@ defmodule NcmClassifier.Sources.IngestionWorkerTest do
   use Oban.Testing, repo: NcmClassifier.Repo
 
   import NcmClassifier.SourcesFixtures
+  import NcmClassifier.TipiFixtures
 
   alias NcmClassifier.Adapters.NcmHttp
+  alias NcmClassifier.Adapters.TipiHttp
   alias NcmClassifier.Sources
   alias NcmClassifier.Sources.DataLoad
   alias NcmClassifier.Sources.IngestionWorker
@@ -105,6 +107,21 @@ defmodule NcmClassifier.Sources.IngestionWorkerTest do
       assert {:cancel, :invalid_response_type} = perform_job(IngestionWorker, @args)
     end
 
+    test "corpo que se diz JSON mas não é" do
+      # Content-type correto, bytes inválidos. Desde que o decode saiu do
+      # adapter e virou trabalho do parser, este é um caminho próprio: o
+      # transporte aprova e o formato reprova.
+      Req.Test.stub(NcmHttp, fn conn ->
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(200, "{isto não é json")
+      end)
+
+      assert {:cancel, {:malformed_payload, :not_json}} = perform_job(IngestionWorker, @args)
+
+      assert Repo.aggregate(DataLoad, :count) == 0
+    end
+
     test "cabeçalho sem o ato declarado" do
       stub_json(%{
         "Data_Ultima_Atualizacao_NCM" => "Vigente em 23/12/2026",
@@ -155,9 +172,79 @@ defmodule NcmClassifier.Sources.IngestionWorkerTest do
       # Comportamento deliberado enquanto só existe a NCM: o crash é mais
       # informativo que um cancelamento arrumado. Este teste existe para que a
       # escolha fique registrada em vez de parecer descuido mais tarde.
+      # `nesh` está no enum da fonte e é a próxima a existir, mas ainda não tem
+      # cláusula. É o caso exato que este teste documenta.
       assert_raise FunctionClauseError, fn ->
-        perform_job(IngestionWorker, %{"source" => "tipi"})
+        perform_job(IngestionWorker, %{"source" => "nesh"})
       end
+    end
+  end
+
+  describe "fonte tipi" do
+    @tipi_args %{"source" => "tipi"}
+    @docx_type "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+    defp stub_docx(body) do
+      Req.Test.stub(TipiHttp, fn conn ->
+        conn
+        |> Plug.Conn.put_resp_content_type(@docx_type)
+        |> Plug.Conn.send_resp(200, body)
+      end)
+    end
+
+    test "ingere e conclui a carga" do
+      stub_docx(tipi_docx())
+
+      assert :ok = perform_job(IngestionWorker, @tipi_args)
+
+      assert {:ok, data_load} = Sources.current_load(:tipi)
+      assert data_load.declared_act == "Decreto nº 11.158, de 29 de julho de 2022"
+      assert data_load.record_count > 0
+    end
+
+    test "a edição da TIPI não interfere na carga atual da NCM" do
+      # As duas fontes convivem no mesmo histórico de cargas, e a resolução de
+      # edição vigente é por fonte.
+      stub_docx(tipi_docx())
+      assert :ok = perform_job(IngestionWorker, @tipi_args)
+
+      assert {:ok, _tipi} = Sources.current_load(:tipi)
+      assert Sources.current_load(:ncm) == {:error, :no_data_loaded}
+    end
+
+    test "o mesmo arquivo duas vezes é nada a fazer" do
+      body = tipi_docx()
+
+      stub_docx(body)
+      assert :ok = perform_job(IngestionWorker, @tipi_args)
+
+      stub_docx(body)
+      assert {:ok, :already_loaded} = perform_job(IngestionWorker, @tipi_args)
+
+      assert Repo.aggregate(DataLoad, :count) == 1
+    end
+
+    test "resposta que não é docx é cancelada" do
+      Req.Test.stub(TipiHttp, fn conn -> Req.Test.html(conn, "<html/>") end)
+
+      assert {:cancel, :invalid_response_type} = perform_job(IngestionWorker, @tipi_args)
+    end
+
+    test "bytes que não abrem como zip são cancelados" do
+      # Content-type correto, conteúdo inválido — o transporte aprova e o
+      # formato reprova, como no caso do JSON quebrado da NCM.
+      stub_docx("isto não é um docx")
+
+      assert {:cancel, {:malformed_docx, _}} = perform_job(IngestionWorker, @tipi_args)
+
+      assert Repo.aggregate(DataLoad, :count) == 0
+    end
+
+    test "timeout é retentável" do
+      Req.Test.stub(TipiHttp, fn conn -> Req.Test.transport_error(conn, :timeout) end)
+
+      assert {:error, %Req.TransportError{reason: :timeout}} =
+               perform_job(IngestionWorker, @tipi_args)
     end
   end
 end

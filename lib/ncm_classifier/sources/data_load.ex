@@ -11,6 +11,18 @@ defmodule NcmClassifier.Sources.DataLoad do
     field :byte_size, :integer
     field :declared_act, :string
     field :declared_valid_on, :date
+    field :amending_acts, {:array, :string}
+
+    # Quando esta edição passou a valer, e como sabemos disso. Separado de
+    # `declared_valid_on` porque são coisas diferentes: aquele é o que a fonte
+    # afirmou, este é o que nós concluímos. A NCM declara; a TIPI não declara
+    # nada e a data sai do máximo entre os atos de alteração anotados no corpo
+    # do arquivo. Guardar a base junto evita que a resposta tenha de deduzi-la
+    # ramificando por fonte.
+    field :valid_from, :date
+    field :valid_from_basis, Ecto.Enum, values: [:declared, :inferred]
+    field :valid_from_act, :string
+
     field :completed_at, :utc_datetime
     field :record_count, :integer
 
@@ -28,10 +40,18 @@ defmodule NcmClassifier.Sources.DataLoad do
       :checksum,
       :byte_size,
       :declared_act,
-      :declared_valid_on
+      :declared_valid_on,
+      :amending_acts,
+      :valid_from,
+      :valid_from_basis,
+      :valid_from_act
     ])
     |> validate_required([:source, :source_url, :downloaded_at, :checksum, :byte_size])
     |> unique_constraint(:checksum, name: :data_loads_source_checksum_index)
+    |> check_constraint(:valid_from,
+      name: :valid_from_and_basis_travel_together,
+      message: "a date and its basis must be given together"
+    )
   end
 
   def conclusion_changeset(data_load, attrs) do

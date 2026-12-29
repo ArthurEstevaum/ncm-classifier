@@ -6,7 +6,7 @@ defmodule NcmClassifierWeb.NcmController do
   alias NcmClassifier.Sources
 
   def show(conn, %{"code" => code} = params) do
-    with {:ok, valid_on} <- parse_date(params["data"]),
+    with {:ok, valid_on} <- parse_date(params["date"]),
          {:ok, data} <- Sources.get_ncm_code(code, valid_on) do
       render(conn, :show, data)
     end

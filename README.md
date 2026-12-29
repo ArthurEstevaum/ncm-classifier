@@ -40,18 +40,78 @@ curl 'http://localhost:4000/api/v1/ncm/0101.21.00'
 
 The `source` block is the point. Most APIs return the datum; this one returns the datum **and which edition of the official source it came from**.
 
-Add `?data=YYYY-MM-DD` to ask what the code looked like on a given date. Dates are strict ISO 8601.
+Add `?date=YYYY-MM-DD` to ask what the code looked like on a given date. Dates are strict ISO 8601.
 
 | Request | Response |
 |---|---|
 | `/api/v1/ncm/01012100` | `200` — the code as the current edition describes it |
 | `/api/v1/ncm/0101.21.00` | `200` — dotted and undotted forms are equivalent |
-| `/api/v1/ncm/01012100?data=2020-01-01` | `404` — the code exists, but was not in force then |
+| `/api/v1/ncm/01012100?date=2020-01-01` | `404` — the code exists, but was not in force then |
 | `/api/v1/ncm/99999999` | `404` — no such code in the current edition |
 | `/api/v1/ncm/01.X1` | `400` — not a well-formed NCM code |
-| `/api/v1/ncm/01012100?data=banana` | `400` — not a valid date |
+| `/api/v1/ncm/01012100?date=banana` | `400` — not a valid date |
 
 A code that is well formed but absent is a `404`; a code that cannot exist is a `400`. The distinction tells a client whether it got the call wrong or the product does not exist.
+
+### IPI rates
+
+```bash
+curl 'http://localhost:4000/api/v1/ipi/2201.10.00'
+```
+
+```json
+{
+  "code": "22011000",
+  "description": "-Águas minerais e águas gaseificadas",
+  "chapter": 22,
+  "rate": {
+    "kind": "percent",
+    "percent": "2.60",
+    "subject_to_complementary_notes": true
+  },
+  "source": {
+    "name": "tipi",
+    "url": "https://www.gov.br/receitafederal/.../tipi.docx",
+    "declared_act": "Decreto nº 11.158, de 29 de julho de 2022",
+    "valid_from": "2026-09-22",
+    "valid_from_basis": "inferred",
+    "valid_from_act": "Ato Declaratório Executivo RFB nº 5, de 22 de setembro de 2026",
+    "downloaded_at": "2026-12-29T18:00:28Z",
+    "checksum": "f8fae1c780c163889ea81ee4516ff98378bd36f7cf7dd318c44d7be47dd94d70"
+  },
+  "nomenclature": { "code": "22011000", "description": "- Águas minerais e águas gaseificadas", "...": "..." },
+  "notes": [
+    { "citation": "Capítulo 22, Nota 1", "kind": "chapter" },
+    { "citation": "Capítulo 22, NC 22-1", "kind": "complementary" }
+  ],
+  "exceptions": [
+    {
+      "description": "Ex 01 - Águas minerais naturais comercializadas em recipientes com capacidade nominal inferior a 10 (dez) litros",
+      "rate": { "kind": "not_taxed", "percent": null }
+    }
+  ]
+}
+```
+
+Four things here exist to stop the number from being more confident than the source.
+
+**`rate.kind` has three values and none of them is zero by accident.** `percent` is a rate; `not_taxed` is a product outside the scope of the tax, which is not the same as a rate of 0%; `none` is a heading whose rate lives in its children — a third of chapter 85 is like this. A client reading only `percent` would see `null` for two different meanings, so the discriminator is explicit.
+
+**`valid_from_basis` says `inferred`, and `valid_from_act` says why.** The TIPI does not declare its own edition — see *Not every source identifies its own edition* below. The date is the latest of the amending acts annotated in the document body, and the act that produced it is cited so the inference can be checked rather than trusted. It is a lower bound: an act's date is when it was signed, and an IPI increase still waits out the ninety days of art. 150, III, "c".
+
+**`notes` cites the rules that decide the classification**, and `subject_to_complementary_notes` warns when a Complementary Note of the chapter can reduce the rate just returned.
+
+**`exceptions` lists the Ex-tarifários**: specific uses of the same code with their own rate. `22011000` is taxed at 2.60% and two of its Ex-tarifários are `NT`. Returning only the 2.60% would be a correct number that a more specific rule overrides.
+
+| Request | Response |
+|---|---|
+| `/api/v1/ipi/22011000` | `200` — the rate in the edition in force today |
+| `/api/v1/ipi/22011000?date=2020-01-01` | `404` with `reason: "no_edition_for_date"` — no ingested edition covers it |
+| `/api/v1/ipi/22029000` | `404` — the chapter is ingested and the code is not in it |
+| `/api/v1/ipi/84011000` | `501` with `reason: "chapter_not_ingested"` and the chapter number |
+| `/api/v1/ipi/01.X1` | `400` — not a well-formed NCM code |
+
+The `501` is the one worth pausing on. Chapter 84 is not ingested, so there is no answer to give — and a `404` there would read as *this product has no IPI*, which is a false statement dressed as data. Not knowing is a distinct outcome, and it gets a distinct status. Both `404`s carry a machine-readable `reason`, because "the code is not in this edition" and "I have no edition for that date" share a status and say opposite things.
 
 ---
 
@@ -62,7 +122,7 @@ Every source is downloaded, checksummed and stored as a dated edition. Nothing i
 | Source | Format | What it brings | Status |
 |---|---|---|---|
 | [NCM — Portal Único Siscomex](https://portalunico.siscomex.gov.br/classif/api/publico/nomenclatura/download/json) | JSON | 15,157 codes with hierarchy, validity dates and originating act | **ingested** |
-| [TIPI — Receita Federal](https://www.gov.br/receitafederal/pt-br/acesso-a-informacao/legislacao/tipi-tabela-de-incidencia-do-imposto-sobre-produtos-industrializados) | DOCX / PDF | General interpretation rules (RGI 1–6), section and chapter notes, IPI rates | planned |
+| [TIPI — Receita Federal](https://www.gov.br/receitafederal/pt-br/acesso-a-informacao/legislacao/tipi-tabela-de-incidencia-do-imposto-sobre-produtos-industrializados) | DOCX | IPI rates per code, plus the interpretation rules (RGI 1–6) and section and chapter notes | **rates ingested** (chapters 22 and 85); **all 526 notes ingested**, for every chapter and section |
 | [NESH — Receita Federal](https://www.gov.br/receitafederal/pt-br/assuntos/aduana-e-comercio-exterior/classificacao-fiscal-de-mercadorias/notas-explicativas-do-sistema-harmonizado) | PDF | Explanatory notes for the RGI and for each heading | planned |
 
 The edition currently ingested in development:
@@ -128,7 +188,7 @@ This is the part worth reading. Tax answers go wrong in a specific way: the syst
 
 Most systems carry only the first. Carrying both lets the API answer a question that is otherwise unanswerable: *what would we have said on this date, according to what we knew at the time?* It is also what makes a regression test for a changed norm possible to write at all.
 
-Concretely: `GET /ncm/:code?data=…` has **two independent dials**. The date selects the validity; the edition selects what was known. Conflating them is the failure mode above.
+Concretely: `GET /ncm/:code?date=…` has **two independent dials**. The date selects the validity; the edition selects what was known. Conflating them is the failure mode above.
 
 ### The invariant lives in the database
 
@@ -141,6 +201,22 @@ EXCLUDE USING gist (data_load_id WITH =, code WITH =, valid_period WITH &&)
 Validation in code is a promise someone can forget to call. A constraint is a state that cannot exist. The same reasoning puts idempotency in a unique index on `(source, checksum)`: re-ingesting an unchanged file is not prevented by the worker checking first, it is refused by the database, which is what you want from a job that may be retried.
 
 Validity is stored as a Postgres `daterange`, half-open by convention. The off-by-one that half-open intervals invite is confined to one module: `NcmClassifier.DateRange`, a custom `Ecto.Type` that owns the convention on the way in and reverses it on the way out. No consumer needs to know about it.
+
+### Not every source identifies its own edition
+
+The NCM JSON says which edition it is: *"Vigente em 23/12/2026, Resolução Gecex nº 948/2026"*. The
+TIPI `.docx` does not — its header cites only the decree that *instituted* the table, which is
+identical in every edition ever published. The sentence that identifies the edition lives on the
+Receita's web page, not in the file.
+
+So the TIPI's edition identity is reconstructed from the content instead: the amending acts appear
+as annotations on the rows each one changed, and the set of them is a fingerprint derived from the
+document rather than copied from a page. It is weaker provenance, and the schema says so — the TIPI
+leaves `declared_valid_on` null rather than inventing one.
+
+The same asymmetry shows in the rows: the NCM publishes validity dates per code, the TIPI publishes
+none. So for NCM the two dials are independent, and for TIPI the validity dial collapses into the
+edition dial. Modelling that honestly is why `tipi_entries` has no validity column.
 
 ### An ingestion either happens or it does not
 
@@ -179,16 +255,23 @@ Four things are deliberate here.
 **Working**
 
 - Versioned ingestion of the full NCM table, idempotent by checksum, all-or-nothing per load
-- Parser validated against the real 15,157-record file, aborting on the first malformed record
+- Versioned ingestion of the TIPI rate table for chapters 22 and 85, read straight from the
+  published `.docx` in pure Elixir — no external tooling
+- Ingestion of all 526 TIPI notes — the rules that actually decide a classification — keyed by the
+  citation a professional would write
 - `GET /api/v1/ncm/:code` with date-aware validity and source provenance
+- `GET /api/v1/ipi/:code` with rates by date, cross-checked against the nomenclature, citing the
+  notes that govern the chapter and the Ex-tarifários that override the rate
+- Edition resolution by **validity**, not by download time — an older edition re-ingested from an
+  archived file never answers for today
 - Overlapping validity forbidden by an exclusion constraint, not by application code
-- Ingestion failures classified into retry / cancel / nothing-to-do across nine distinct cases
-- 84 tests across five layers — pure parser, context, schema/migration seam, worker, and HTTP contract
+- Ingestion failures classified into retry / cancel / nothing-to-do, per source
+- 221 tests across five layers — pure parsers, context, schema/migration seam, worker, and HTTP
+  contract, each verified by deliberately breaking the code it defends
 - CI on every push, running `mix ci`: compile with warnings as errors, formatting, unused deps, tests
 
 **Next**
 
-- TIPI ingestion and a pure tax engine for IPI rates by date
 - `/compat` endpoints mirroring BrasilAPI's NCM shape, with contract tests and a staged routing flag
 - Chunking, embeddings and hybrid retrieval; answers with citations and an explicit "unsupported" result
 - An evaluation suite measuring retrieval recall, code accuracy, citation precision and abstention

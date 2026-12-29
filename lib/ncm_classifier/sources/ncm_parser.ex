@@ -19,6 +19,21 @@ defmodule NcmClassifier.Sources.NcmParser do
   @declared_date ~r"(\d{2}/\d{2}/\d{4})"
 
   @doc """
+  Decodifica os bytes baixados.
+
+  Vive aqui, e não no adapter, porque "este arquivo é JSON" é um fato sobre o
+  **formato da fonte** — a mesma categoria do código pontuado e do sentinela
+  `31/12/9999`. O adapter faz transporte; o parser conhece o conteúdo.
+  """
+  @spec decode(binary()) :: {:ok, map()} | {:error, term()}
+  def decode(body) when is_binary(body) do
+    case Jason.decode(body) do
+      {:ok, payload} -> {:ok, payload}
+      {:error, %Jason.DecodeError{}} -> {:error, {:malformed_payload, :not_json}}
+    end
+  end
+
+  @doc """
   Extrai os campos de proveniência do cabeçalho do arquivo.
 
   O `Data_Ultima_Atualizacao_NCM` vem como `"Vigente em 23/12/2026"`; a data é

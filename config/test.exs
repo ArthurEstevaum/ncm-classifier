@@ -5,6 +5,8 @@ config :ncm_classifier, Oban, testing: :manual
 # Cada teste registra o seu com `Req.Test.stub(NcmClassifier.Adapters.NcmHttp, fun)`.
 config :ncm_classifier, :ncm_req_options, plug: {Req.Test, NcmClassifier.Adapters.NcmHttp}
 
+config :ncm_classifier, :tipi_req_options, plug: {Req.Test, NcmClassifier.Adapters.TipiHttp}
+
 # Configure your database
 #
 # The MIX_TEST_PARTITION environment variable can be used
