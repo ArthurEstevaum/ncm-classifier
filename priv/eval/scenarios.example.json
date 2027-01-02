@@ -1,0 +1,18 @@
+[
+  {
+    "id": "exemplo-1",
+    "query": "forno de micro-ondas para uso doméstico",
+    "expected_code": "8516.50.00",
+    "expected_notes": [],
+    "source": "PLACEHOLDER - substituir por Solução de Consulta COSIT real",
+    "comment": "Exemplo de formato. Os casos de verdade devem citar a Solução de Consulta de onde o gabarito veio, para que o conjunto seja auditável."
+  },
+  {
+    "id": "exemplo-2",
+    "query": "água mineral natural engarrafada, sem gás",
+    "expected_code": "2201.10.00",
+    "expected_notes": ["Capítulo 22, Nota 1"],
+    "source": "PLACEHOLDER - substituir por Solução de Consulta COSIT real",
+    "comment": "expected_notes mede se a regra que decide a classificação também foi recuperada, não só o código."
+  }
+]

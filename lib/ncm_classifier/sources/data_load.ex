@@ -25,6 +25,7 @@ defmodule NcmClassifier.Sources.DataLoad do
 
     field :completed_at, :utc_datetime
     field :record_count, :integer
+    field :indexed_at, :utc_datetime
 
     has_many :ncm_codes, NcmCode
 
@@ -51,6 +52,23 @@ defmodule NcmClassifier.Sources.DataLoad do
     |> check_constraint(:valid_from,
       name: :valid_from_and_basis_travel_together,
       message: "a date and its basis must be given together"
+    )
+  end
+
+  @doc """
+  Carimba a carga como **buscável**, que é estado diferente de ingerida.
+
+  Entre uma coisa e outra existe uma janela: os dados entraram inteiros e ainda
+  não há chunk nenhum. A busca não pode responder por essa carga, e responder pela
+  anterior sem dizer traria de volta o problema da edição errada por outra porta.
+  """
+  def index_changeset(data_load, attrs) do
+    data_load
+    |> cast(attrs, [:indexed_at])
+    |> validate_required([:indexed_at])
+    |> check_constraint(:indexed_at,
+      name: :indexed_load_is_complete,
+      message: "an incomplete load cannot be indexed"
     )
   end
 
