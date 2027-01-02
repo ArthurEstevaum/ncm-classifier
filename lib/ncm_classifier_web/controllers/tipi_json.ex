@@ -90,7 +90,7 @@ defmodule NcmClassifierWeb.TipiJSON do
   # A citação como um profissional a escreve — é o que permite conferir a
   # afirmação contra a fonte, e já codifica seção, capítulo e número. O `kind`
   # vai junto porque separa nota de classificação de NC que mexe em alíquota.
-  defp note(%TipiNote{} = tipi_note) do
+  def note(%TipiNote{} = tipi_note) do
     %{
       citation: TipiNote.citation(tipi_note),
       kind: tipi_note.kind

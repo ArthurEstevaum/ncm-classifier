@@ -7,7 +7,8 @@ defmodule Mix.Tasks.Ncm.Eval do
   Roda os cenários de `priv/eval/scenarios.json` contra a busca e imprime as
   métricas, mais **cada erro, um a um**.
 
-      mix ncm.eval
+      mix ncm.eval                      # :fallback, o padrão
+      mix ncm.eval --strategy fts       # a perna léxica sozinha
       mix ncm.eval --limit 20 --file priv/eval/scenarios.json
       mix ncm.eval --only-failures
       mix ncm.eval --strategy trigram
@@ -40,7 +41,7 @@ defmodule Mix.Tasks.Ncm.Eval do
 
     file = Keyword.get(opts, :file, @default_file)
     limit = Keyword.get(opts, :limit, 10)
-    strategy = opts |> Keyword.get(:strategy, "fts") |> strategy!()
+    strategy = opts |> Keyword.get(:strategy, "fallback") |> strategy!()
 
     case Evaluation.load_scenarios(file) do
       {:ok, []} ->
@@ -168,9 +169,10 @@ defmodule Mix.Tasks.Ncm.Eval do
   defp strategy!("fts"), do: :fts
   defp strategy!("trigram"), do: :trigram
   defp strategy!("hybrid"), do: :hybrid
+  defp strategy!("fallback"), do: :fallback
 
   defp strategy!(other),
-    do: Mix.raise("estratégia desconhecida: #{other}. Use fts, trigram ou hybrid.")
+    do: Mix.raise("estratégia desconhecida: #{other}. Use fts, trigram, hybrid ou fallback.")
 
   defp fmt(value), do: :erlang.float_to_binary(value * 1.0, decimals: 2)
 end

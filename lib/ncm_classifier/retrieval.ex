@@ -31,7 +31,13 @@ defmodule NcmClassifier.Retrieval do
   alias NcmClassifier.Repo
   alias NcmClassifier.Retrieval.{Chunk, Folding}
   alias NcmClassifier.Sources.DataLoad
+  alias NcmClassifier.Taxation
   alias NcmClassifier.Taxation.TipiNote
+
+  # As fontes que têm estratégia de indexação. Usado tanto pelo despacho de
+  # `index_load/1` quanto pela varredura, que precisa não tropeçar numa carga de
+  # fonte que ainda não sabemos indexar.
+  @indexable [:ncm, :tipi]
 
   @typedoc """
   Um resultado de busca. `code` é nulo quando o chunk é uma nota — nota não
@@ -40,9 +46,12 @@ defmodule NcmClassifier.Retrieval do
   @type result :: %{
           citation: String.t(),
           code: String.t() | nil,
+          code_formatted: String.t() | nil,
+          description: String.t() | nil,
           chapter: integer() | nil,
           content: String.t(),
-          score: float()
+          score: float(),
+          matched_by: [:fts | :trigram]
         }
 
   @doc """
@@ -61,6 +70,10 @@ defmodule NcmClassifier.Retrieval do
       ranqueamento. Funde por posição e não por score porque `ts_rank` e
       `word_similarity` não vivem na mesma escala — somá-los diretamente deixaria
       o de maior amplitude decidir sozinho.
+    * `:fallback` — FTS, e trigrama **só quando a FTS volta vazia**. Trata o
+      trigrama como rede de segurança em vez de co-ranqueador. **É o padrão**:
+      iguala o melhor recall do conjunto de avaliação e não injeta o ruído do
+      trigrama nas consultas que a FTS já resolve.
 
   Busca nas edições **indexadas** de cada fonte, não nas mais recentes: carga
   ingerida e ainda não indexada não tem conteúdo, e responder pela anterior sem
@@ -89,17 +102,25 @@ defmodule NcmClassifier.Retrieval do
   @spec search(String.t(), keyword()) :: [result()]
   def search(query, opts \\ []) when is_binary(query) do
     limit = Keyword.get(opts, :limit, 10)
-    strategy = Keyword.get(opts, :strategy, :fts)
+    strategy = Keyword.get(opts, :strategy, :fallback)
+    only = Keyword.get(opts, :only, :all)
     load_ids = Keyword.get_lazy(opts, :data_load_ids, &indexed_load_ids/0)
 
     case strategy do
-      :fts -> fts_search(query, load_ids, limit)
-      :trigram -> trigram_search(query, load_ids, limit)
-      :hybrid -> hybrid_search(query, load_ids, limit)
+      :fts -> fts_search(query, load_ids, limit, only)
+      :trigram -> trigram_search(query, load_ids, limit, only)
+      :hybrid -> hybrid_search(query, load_ids, limit, only)
+      :fallback -> fallback_search(query, load_ids, limit, only)
     end
   end
 
-  defp fts_search(query, load_ids, limit) do
+  # Nota não é candidato: não se classifica um produto como sendo uma nota. O
+  # filtro vai na consulta, e não depois do corte, para que dez notas no topo não
+  # devolvam dois candidatos.
+  defp only_filter(:codes), do: dynamic([c], not is_nil(c.ncm_code_id))
+  defp only_filter(:all), do: dynamic([_c], true)
+
+  defp fts_search(query, load_ids, limit, only) do
     case or_query(query) do
       "" ->
         []
@@ -114,6 +135,7 @@ defmodule NcmClassifier.Retrieval do
             # caminho de escrita é o que garante que ela e `content` nunca
             # discordem.
             where: fragment("content_tsv @@ to_tsquery('portuguese_unaccent', ?)", ^terms),
+            where: ^only_filter(only),
             order_by: [
               desc: selected_as(:score),
               desc_nulls_last: fragment("length(?)", n.code),
@@ -123,6 +145,8 @@ defmodule NcmClassifier.Retrieval do
             select: %{
               citation: c.citation,
               code: n.code,
+              code_formatted: fragment("? ->> 'Codigo'", n.payload),
+              description: n.description,
               chapter: c.chapter,
               content: c.content,
               score:
@@ -132,6 +156,7 @@ defmodule NcmClassifier.Retrieval do
                 )
             }
         )
+        |> tag(:fts)
     end
   end
 
@@ -159,7 +184,7 @@ defmodule NcmClassifier.Retrieval do
     |> Enum.join(" | ")
   end
 
-  defp trigram_search(query, load_ids, limit) do
+  defp trigram_search(query, load_ids, limit, only) do
     # Os dois lados passam pela mesma dobra. Dobrar só um é o bug que não dá erro.
     folded = Folding.fold(query)
 
@@ -171,6 +196,7 @@ defmodule NcmClassifier.Retrieval do
         # caracteres de caminho contra 12 de consulta dá semelhança perto de zero.
         # `word_similarity` compara a consulta contra as palavras de dentro.
         where: fragment("? <% ?", ^folded, c.content_folded),
+        where: ^only_filter(only),
         order_by: [
           desc: selected_as(:score),
           desc_nulls_last: fragment("length(?)", n.code),
@@ -180,12 +206,19 @@ defmodule NcmClassifier.Retrieval do
         select: %{
           citation: c.citation,
           code: n.code,
+          code_formatted: fragment("? ->> 'Codigo'", n.payload),
+          description: n.description,
           chapter: c.chapter,
           content: c.content,
           score: selected_as(fragment("word_similarity(?, ?)", ^folded, c.content_folded), :score)
         }
     )
+    |> tag(:trigram)
   end
+
+  # A origem viaja com o dado, e não como rótulo passado à fusão por fora: assim
+  # um resultado sabe sozinho de onde veio, e `fuse/2` só precisa juntar.
+  defp tag(results, leg), do: Enum.map(results, &Map.put(&1, :matched_by, [leg]))
 
   # Cada perna traz mais candidatos do que o resultado final: fundir duas listas
   # já cortadas no limite descartaria justamente o item que uma delas colocou em
@@ -193,15 +226,63 @@ defmodule NcmClassifier.Retrieval do
   @rrf_k 60
   @rrf_overfetch 3
 
-  defp hybrid_search(query, load_ids, limit) do
+  defp hybrid_search(query, load_ids, limit, only) do
     candidates = limit * @rrf_overfetch
 
     [
-      fts_search(query, load_ids, candidates),
-      trigram_search(query, load_ids, candidates)
+      fts_search(query, load_ids, candidates, only),
+      trigram_search(query, load_ids, candidates, only)
     ]
     |> fuse()
     |> Enum.take(limit)
+  end
+
+  # Trigrama como **rede**, não como co-ranqueador.
+  #
+  # Medindo "ventilador de parede": a FTS põe o código certo em primeiro, e o
+  # trigrama põe "Radiadores de ferro fundido" em primeiro, porque "parede" e
+  # "partes" compartilham trigramas. Fundir sempre deixa esse ruído entrar nas
+  # consultas que a FTS já resolve; usar o trigrama só quando a FTS volta vazia
+  # captura a cobertura dele sem pagar o custo.
+  defp fallback_search(query, load_ids, limit, only) do
+    case fts_search(query, load_ids, limit, only) do
+      [] -> trigram_fallback(query, load_ids, limit, only)
+      results -> results
+    end
+  end
+
+  # A rede só vale quando havia o que buscar.
+  #
+  # Consulta só de palavra vazia — "de", "para", "com" — não *falhou* na FTS: ela
+  # não tinha termo nenhum. Jogá-la no trigrama casaria com qualquer linha que
+  # contenha a preposição, que é quase todas. Distinguir "não achei" de "não havia
+  # o que procurar" é a diferença inteira.
+  #
+  # Quem decide isso é o Postgres, com o **mesmo dicionário** do índice, e não uma
+  # lista de palavras vazias mantida aqui: duplicar o dicionário é como os dois
+  # lados passam a discordar. Nem um piso de tamanho serviria — "para" tem quatro
+  # letras e é palavra vazia; "TV" tem duas e não é.
+  #
+  # Custa uma consulta, e só no caminho em que a FTS voltou vazia.
+  defp trigram_fallback(query, load_ids, limit, only) do
+    if searchable_terms?(query) do
+      trigram_search(query, load_ids, limit, only)
+    else
+      []
+    end
+  end
+
+  defp searchable_terms?(query) do
+    case or_query(query) do
+      "" ->
+        false
+
+      terms ->
+        %Postgrex.Result{rows: [[tsquery]]} =
+          Repo.query!("SELECT to_tsquery('portuguese_unaccent', $1)::text", [terms])
+
+        tsquery != ""
+    end
   end
 
   @doc """
@@ -214,6 +295,13 @@ defmodule NcmClassifier.Retrieval do
 
   Pública e pura para que a fusão seja testável sem banco, e para que a terceira
   perna — embedding — entre sem mexer nela.
+
+  Junta também o `matched_by` de cada entrada. Não é enfeite: é a única afirmação
+  de confiança que dá para fazer sem calibração. Os scores das pernas vivem em
+  escalas incomparáveis — medindo "ventilador de parede", a FTS pôs o código certo
+  em primeiro com **0,0737** e o trigrama pôs "Radiadores de ferro fundido" em
+  primeiro com **0,70**. Dizer quais pernas concordaram é fato; traduzir isso em
+  "87% de confiança" seria invenção.
   """
   @spec fuse([[result()]], pos_integer()) :: [result()]
   def fuse(rankings, k \\ @rrf_k) do
@@ -224,25 +312,149 @@ defmodule NcmClassifier.Retrieval do
       score =
         Enum.reduce(entries, 0.0, fn {_result, position}, acc -> acc + 1 / (k + position) end)
 
+      matched_by =
+        entries
+        |> Enum.flat_map(fn {result, _position} -> result.matched_by end)
+        |> Enum.uniq()
+        |> Enum.sort()
+
       {result, _position} = hd(entries)
-      %{result | score: score}
+      %{result | score: score, matched_by: matched_by}
     end)
     |> Enum.sort_by(&{-&1.score, &1.citation})
+  end
+
+  @typedoc """
+  Um candidato a classificação, com a justificativa que governa o capítulo dele.
+  """
+  @type candidate :: %{
+          code: String.t(),
+          code_formatted: String.t() | nil,
+          description: String.t(),
+          path: String.t(),
+          chapter: integer(),
+          score: float(),
+          matched_by: [:fts | :trigram],
+          notes: [Taxation.TipiNote.t()]
+        }
+
+  @doc """
+  Candidatos a classificação para uma descrição de produto, cada um com as notas
+  que governam o capítulo dele.
+
+  **Candidatos, não classificação.** Nenhum modelo decide nada aqui: é
+  recuperação ordenada, e o nome diz isso para não prometer o que não entrega.
+
+  ## Duas fases, e a segunda não é recuperação
+
+  As notas não vêm do ranqueamento, vêm de **consulta por capítulo**. A nota diz
+  *"o presente Capítulo não compreende..."* e nunca nomeia o produto — não há
+  sinal ligando "tênis de corrida" ao texto da Nota 1 do Capítulo 64, e nenhum
+  modelo inventa semelhança que não existe. Foi exatamente por isso que
+  `note_recall` deu zero enquanto notas e códigos disputavam o mesmo
+  ranqueamento: era a corrida errada.
+
+  Então: recupera o código, depois busca as notas do capítulo dele. É o que um
+  profissional faz.
+
+  ## O que não vem junto
+
+  **Alíquota.** Ela depende de o código estar certo, e aqui são palpites
+  ordenados. Pendurar um número específico num candidato incerto é a forma exata
+  do erro que este projeto existe para não repetir. Quem escolheu um código
+  chama `/ipi`.
+  """
+  @spec candidates(String.t(), keyword()) ::
+          {:ok, %{candidates: [candidate()], sources: [DataLoad.t()]}} | {:error, :no_index}
+  def candidates(query, opts \\ []) when is_binary(query) do
+    loads = indexed_loads()
+
+    if Enum.any?(loads, &(&1.source == :ncm)) do
+      results =
+        search(query,
+          limit: Keyword.get(opts, :limit, 10),
+          strategy: Keyword.get(opts, :strategy, :fallback),
+          data_load_ids: Enum.map(loads, & &1.id),
+          only: :codes
+        )
+
+      tipi_load = Enum.find(loads, &(&1.source == :tipi))
+
+      {:ok, %{candidates: with_notes(results, tipi_load), sources: loads}}
+    else
+      # Sem a nomenclatura indexada não há candidato a devolver, e `{:ok, []}`
+      # diria "procurei e não achei" — que é outra coisa.
+      {:error, :no_index}
+    end
+  end
+
+  # Uma consulta de notas para todos os capítulos de uma vez, não uma por
+  # candidato: dez resultados do capítulo 85 são dez vezes a mesma consulta.
+  defp with_notes([], _tipi_load), do: []
+
+  defp with_notes(results, tipi_load) do
+    notes_by_chapter =
+      results
+      |> Enum.map(& &1.chapter)
+      |> Enum.uniq()
+      |> notes_by_chapter(tipi_load)
+
+    Enum.map(results, fn result ->
+      %{
+        code: result.code,
+        code_formatted: result.code_formatted,
+        description: result.description,
+        path: result.content,
+        chapter: result.chapter,
+        score: result.score,
+        matched_by: result.matched_by,
+        notes: Map.get(notes_by_chapter, result.chapter, [])
+      }
+    end)
+  end
+
+  # A carga da TIPI vem **de cima**, já resolvida, e não de um segundo
+  # `current_index/1`. Resolver duas vezes abriria espaço para uma reindexação
+  # entre uma chamada e outra fazer a resposta citar uma edição que não a
+  # produziu — e `sources` estaria mentindo sem nenhum erro aparecer.
+  #
+  # Sem TIPI indexada, candidato sem nota — e não erro. A classificação não
+  # depende da justificativa para existir; ela fica é pior.
+  defp notes_by_chapter(_chapters, nil), do: %{}
+
+  defp notes_by_chapter(chapters, %DataLoad{} = tipi_load) do
+    tipi_load
+    |> Taxation.notes_for_chapter(chapters)
+    |> Enum.group_by(& &1.chapter)
   end
 
   @doc """
   A edição **buscável** mais recente de uma fonte.
 
-  Irmã do `Taxation.load_for/2`, com outra condição: lá o critério é vigência,
-  aqui é ter conteúdo indexado. A busca não tem data de referência — ela recupera
-  do que existe hoje, e a resposta cita de qual edição veio.
+  Irmã do `Taxation.load_for/2`: lá o filtro é vigência na data pedida, aqui é ter
+  conteúdo indexado. A busca não tem data de referência — recupera do que existe
+  hoje, e a resposta cita de qual edição veio.
+
+  ## A ordenação é por edição, não por quando foi indexada
+
+  Ordenar por `indexed_at` responde "a última que indexamos", que não é a
+  pergunta. Duas cargas pendentes indexadas fora de ordem — a antiga depois da
+  nova — fariam a antiga virar a corrente, e a busca passaria a responder por uma
+  edição superada sem nada denunciar. Medi: com a nova indexada às 10h e a antiga
+  às 11h, a versão anterior desta função devolvia a antiga.
+
+  É o mesmo erro de confundir tempo de transação com tempo de edição que a
+  resolução de alíquota já tinha cometido, aparecendo de novo na recuperação.
+
+  `valid_from` primeiro, para a TIPI, onde a edição se identifica; `downloaded_at`
+  decide para a NCM, que não declara vigência de carga e onde os nulos empatam.
   """
   @spec current_index(atom()) :: {:ok, DataLoad.t()} | {:error, :no_index}
   def current_index(source) do
     query =
       from d in DataLoad,
         where: d.source == ^source and not is_nil(d.indexed_at),
-        order_by: [desc: d.indexed_at, desc: d.downloaded_at],
+        order_by: [desc_nulls_last: d.valid_from, desc: d.downloaded_at, desc: d.id],
         limit: 1
 
     case Repo.one(query) do
@@ -251,13 +463,83 @@ defmodule NcmClassifier.Retrieval do
     end
   end
 
-  defp indexed_load_ids do
+  @doc """
+  A edição buscável de cada fonte, uma por fonte.
+
+  São exatamente as cargas que respondem por uma busca, e é delas que sai o bloco
+  `sources` da resposta. Por isso elas se resolvem **uma vez** e viajam adiante:
+  reconsultar para montar a proveniência permitiria que uma reindexação no meio
+  fizesse a resposta citar uma edição diferente da que a produziu.
+  """
+  @spec indexed_loads() :: [DataLoad.t()]
+  def indexed_loads do
     Repo.all(
       from d in DataLoad,
         where: not is_nil(d.indexed_at),
         distinct: [d.source],
-        order_by: [asc: d.source, desc: d.indexed_at, desc: d.downloaded_at],
-        select: d.id
+        # Mesma ordenação do `current_index/1`. Ordenar por `indexed_at` aqui
+        # teria o mesmo defeito: indexar uma edição antiga depois de uma nova
+        # faria a busca passar a responder pela antiga.
+        order_by: [
+          asc: d.source,
+          desc_nulls_last: d.valid_from,
+          desc: d.downloaded_at,
+          desc: d.id
+        ]
+    )
+  end
+
+  defp indexed_load_ids, do: Enum.map(indexed_loads(), & &1.id)
+
+  @doc """
+  Indexa toda carga concluída que ainda não foi indexada, da mais nova para a mais
+  antiga.
+
+  Existe para ser **idempotente e sem argumento**, e isso é o que permite a um
+  único worker servir de duas coisas ao mesmo tempo: o elo que a ingestão dispara
+  para indexar logo, e a varredura periódica que pega o que o elo perdeu.
+
+  Sem a varredura, um job de indexação perdido — fila podada, deploy no meio,
+  falha esgotando as tentativas — deixaria a carga com `indexed_at` nulo para
+  sempre, e a busca seguiria respondendo pela edição anterior **sem nada
+  denunciar**. É o modo de falha central deste projeto entrando por outra porta.
+
+  Aborta na primeira carga que falhar, em vez de seguir e somar erros: cada carga
+  é a sua própria transação, então o que já entrou está durável, e a próxima
+  execução retoma de onde parou justamente por ser idempotente.
+  """
+  @spec index_pending() :: {:ok, [DataLoad.t()]} | {:error, term()}
+  def index_pending do
+    pending_loads()
+    |> Enum.reduce_while({:ok, []}, fn data_load, {:ok, indexed} ->
+      case index_load(data_load) do
+        {:ok, updated} -> {:cont, {:ok, [updated | indexed]}}
+        {:error, reason} -> {:halt, {:error, {data_load.id, reason}}}
+      end
+    end)
+    |> case do
+      {:ok, indexed} -> {:ok, Enum.reverse(indexed)}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  @doc """
+  As cargas concluídas e ainda não indexadas, **da mais nova para a mais antiga**.
+
+  A ordem importa porque a varredura aborta na primeira falha: se só der para
+  indexar uma parte, que seja a edição pela qual a busca vai responder. Indexando
+  da mais antiga para a mais nova, uma falha no meio deixaria a corrente de fora
+  e a busca seguiria servindo conteúdo superado.
+
+  Filtra por fonte indexável para que uma carga de fonte sem estratégia — NESH,
+  quando existir — não trave a varredura para sempre.
+  """
+  @spec pending_loads() :: [DataLoad.t()]
+  def pending_loads do
+    Repo.all(
+      from d in DataLoad,
+        where: d.source in ^@indexable and not is_nil(d.completed_at) and is_nil(d.indexed_at),
+        order_by: [desc_nulls_last: d.valid_from, desc: d.downloaded_at, desc: d.id]
     )
   end
 

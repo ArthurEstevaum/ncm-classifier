@@ -26,6 +26,7 @@ defmodule NcmClassifier.Sources.IngestionWorkerTest do
   alias NcmClassifier.Adapters.TipiHttp
   alias NcmClassifier.Sources
   alias NcmClassifier.Sources.DataLoad
+  alias NcmClassifier.Retrieval.IndexationWorker
   alias NcmClassifier.Sources.IngestionWorker
   alias NcmClassifier.Nomenclature.NcmCode
 
@@ -91,6 +92,52 @@ defmodule NcmClassifier.Sources.IngestionWorkerTest do
 
       assert Repo.aggregate(DataLoad, :count) == 1
       assert Repo.aggregate(NcmCode, :count) == 1
+    end
+  end
+
+  describe "ingerir não é indexar" do
+    test "carga nova enfileira a indexação" do
+      # Entre ingerir e indexar existe uma janela em que a busca ainda responde
+      # pela edição anterior. O elo fecha essa janela logo; o cron é a rede.
+      stub_json(ncm_payload())
+
+      assert :ok = perform_job(IngestionWorker, @args)
+
+      assert_enqueued(worker: IndexationWorker)
+    end
+
+    test "carga repetida não enfileira nada" do
+      # `:already_loaded` não cria carga, então não há o que indexar.
+      stub_json(ncm_payload())
+      assert :ok = perform_job(IngestionWorker, @args)
+
+      Oban.drain_queue(queue: :ingestion)
+
+      stub_json(ncm_payload())
+      assert {:ok, :already_loaded} = perform_job(IngestionWorker, @args)
+
+      refute_enqueued(worker: IndexationWorker)
+    end
+
+    test "falha de ingestão não enfileira indexação" do
+      stub_status(404)
+
+      assert {:cancel, :url_not_found} = perform_job(IngestionWorker, @args)
+
+      refute_enqueued(worker: IndexationWorker)
+    end
+
+    test "a indexação enfileirada monta o corpus da carga" do
+      # O elo inteiro, de ponta a ponta: ingere, drena a fila, e a carga fica
+      # buscável.
+      stub_json(ncm_payload([ncm_item(%{"Codigo" => "01"}), ncm_item(%{"Codigo" => "01.01"})]))
+
+      assert :ok = perform_job(IngestionWorker, @args)
+      assert %{success: 1} = Oban.drain_queue(queue: :ingestion)
+
+      assert {:ok, data_load} = Sources.current_load(:ncm)
+      assert %DateTime{} = Repo.get!(DataLoad, data_load.id).indexed_at
+      assert Repo.aggregate(NcmClassifier.Retrieval.Chunk, :count) == 2
     end
   end
 

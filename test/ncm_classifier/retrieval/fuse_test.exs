@@ -12,8 +12,18 @@ defmodule NcmClassifier.Retrieval.FuseTest do
 
   alias NcmClassifier.Retrieval
 
-  defp r(citation, score \\ 1.0),
-    do: %{citation: citation, code: nil, chapter: nil, content: "", score: score}
+  defp r(citation, score \\ 1.0, leg \\ :fts) do
+    %{
+      citation: citation,
+      code: nil,
+      code_formatted: nil,
+      description: nil,
+      chapter: nil,
+      content: "",
+      score: score,
+      matched_by: [leg]
+    }
+  end
 
   test "o consenso vence o primeiro lugar isolado" do
     # `b` é segundo nas duas listas; `a` é primeiro numa e ausente na outra.
@@ -64,5 +74,27 @@ defmodule NcmClassifier.Retrieval.FuseTest do
     fused = Retrieval.fuse([[r("a"), r("a")]])
 
     assert length(fused) == 1
+  end
+
+  describe "matched_by" do
+    test "junta as pernas que acharam a mesma citação" do
+      # A única afirmação de confiança possível sem calibração: quais
+      # ranqueamentos concordaram. Fato observado, não estimativa.
+      [fused] = Retrieval.fuse([[r("a", 1.0, :fts)], [r("a", 0.7, :trigram)]])
+
+      assert fused.matched_by == [:fts, :trigram]
+    end
+
+    test "uma perna só aparece sozinha" do
+      [fused] = Retrieval.fuse([[r("a", 1.0, :trigram)]])
+
+      assert fused.matched_by == [:trigram]
+    end
+
+    test "a ordem é estável, não a de chegada" do
+      [fused] = Retrieval.fuse([[r("a", 1.0, :trigram)], [r("a", 1.0, :fts)]])
+
+      assert fused.matched_by == [:fts, :trigram]
+    end
   end
 end

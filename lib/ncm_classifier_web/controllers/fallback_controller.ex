@@ -40,6 +40,30 @@ defmodule NcmClassifierWeb.FallbackController do
     })
   end
 
+  def call(conn, {:error, :no_index}) do
+    conn
+    |> put_status(:service_unavailable)
+    |> json(%{
+      error: "Service has no data indexed for search",
+      reason: "no_index"
+    })
+  end
+
+  def call(conn, {:error, :empty_query}) do
+    conn
+    |> put_status(:bad_request)
+    |> json(%{error: "The query cannot be empty", reason: "empty_query"})
+  end
+
+  def call(conn, {:error, :invalid_limit}) do
+    conn
+    |> put_status(:bad_request)
+    |> json(%{
+      error: "The limit should be a number more or equal than 1 and equal or less than 50",
+      reason: "invalid_limit"
+    })
+  end
+
   def call(conn, {:error, reason}) do
     Logger.log(:error, "#{inspect(reason)}")
     conn |> put_status(:internal_server_error) |> json(%{error: "Unknown error"})

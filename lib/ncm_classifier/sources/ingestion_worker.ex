@@ -1,8 +1,29 @@
 defmodule NcmClassifier.Sources.IngestionWorker do
-  use Oban.Worker, queue: :ingestion, max_attempts: 3
+  @moduledoc """
+  Baixa, verifica e ingere uma fonte.
+
+  Ao concluir uma carga **nova**, enfileira a indexação: ingerir não torna a carga
+  buscável, e entre uma coisa e outra a busca ainda responde pela edição anterior.
+
+  `unique` com chave na fonte porque o cron dispara NCM e TIPI separadamente, e o
+  que se quer evitar é um tique empilhando em cima do anterior quando o download
+  demora — não que uma fonte bloqueie a outra.
+  """
+
+  use Oban.Worker,
+    queue: :ingestion,
+    max_attempts: 3,
+    unique: [
+      period: {1, :hour},
+      keys: [:source],
+      states: [:available, :scheduled, :executing, :retryable]
+    ]
+
+  require Logger
 
   alias NcmClassifier.Adapters.NcmHttp
   alias NcmClassifier.Adapters.TipiHttp
+  alias NcmClassifier.Retrieval.IndexationWorker
   alias NcmClassifier.Sources
   alias NcmClassifier.Sources.Snapshot
 
@@ -10,7 +31,7 @@ defmodule NcmClassifier.Sources.IngestionWorker do
   def perform(%Oban.Job{args: %{"source" => "ncm"}}) do
     with {:ok, %Snapshot{} = snapshot} <- NcmHttp.get_ncm_data(),
          {:ok, _data_load} <- Sources.ingest_ncm(snapshot) do
-      :ok
+      enqueue_indexation()
     else
       failure -> classify(failure)
     end
@@ -19,9 +40,31 @@ defmodule NcmClassifier.Sources.IngestionWorker do
   def perform(%Oban.Job{args: %{"source" => "tipi"}}) do
     with {:ok, %Snapshot{} = snapshot} <- TipiHttp.get_tipi_data(),
          {:ok, _data_load} <- Sources.ingest_tipi(snapshot) do
-      :ok
+      enqueue_indexation()
     else
       failure -> classify(failure)
+    end
+  end
+
+  # Só depois de uma carga nova. `:already_loaded` não cria carga, então não há o
+  # que indexar — e a varredura periódica confirmaria isso à toa.
+  #
+  # Falha ao enfileirar **não** derruba o job: a ingestão aconteceu, quinze mil
+  # linhas estão no banco, e devolver erro faria o Oban repetir a *ingestão*, que
+  # cairia em `:already_loaded` e nunca chegaria a reenfileirar. Quem cobre este
+  # buraco é o cron da indexação, que é a razão de ele existir.
+  defp enqueue_indexation do
+    case %{} |> IndexationWorker.new() |> Oban.insert() do
+      {:ok, _job} ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning("""
+        Carga ingerida mas indexação não foi enfileirada: #{inspect(reason)}. \
+        A varredura periódica vai pegá-la.\
+        """)
+
+        :ok
     end
   end
 

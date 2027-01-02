@@ -10,5 +10,7 @@ defmodule NcmClassifierWeb.Router do
 
     get "/ncm/:code", NcmController, :show
     get "/ipi/:code", TipiController, :show
+
+    post "/search", SearchController, :show
   end
 end

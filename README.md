@@ -10,7 +10,7 @@ A Brazilian tax-code API in Elixir that answers **from a specific edition of an 
 
 Given a product description in Portuguese, it will classify it into an NCM code using retrieval over the official sources, cite the passages it used, and resolve the IPI rate for a given date. Every answer carries the edition of the source it came from, so the claim can be checked against the act it cites.
 
-> **Status:** under construction, built in the open. Ingestion, code lookup and IPI rates work end to end; retrieval has a measured baseline and classification is next. See [Status](#status) for the honest breakdown.
+> **Status:** under construction, built in the open. Ingestion, code lookup, IPI rates and candidate search work end to end, on a measured baseline; embeddings are next. See [Status](#status) for the honest breakdown.
 
 ---
 
@@ -113,6 +113,64 @@ Four things here exist to stop the number from being more confident than the sou
 
 The `501` is the one worth pausing on. Chapter 84 is not ingested, so there is no answer to give — and a `404` there would read as *this product has no IPI*, which is a false statement dressed as data. Not knowing is a distinct outcome, and it gets a distinct status. Both `404`s carry a machine-readable `reason`, because "the code is not in this edition" and "I have no edition for that date" share a status and say opposite things.
 
+### Candidates for a product description
+
+```bash
+curl -X POST 'http://localhost:4000/api/v1/search' \
+  -H 'content-type: application/json' \
+  -d '{"query": "forno de micro-ondas de bancada", "limit": 2}'
+```
+
+```json
+{
+  "query": "forno de micro-ondas de bancada",
+  "unsupported": false,
+  "results": [
+    {
+      "code": "85165000",
+      "code_formatted": "8516.50.00",
+      "description": "- Fornos de micro-ondas",
+      "path": "Máquinas, aparelhos e materiais elétricos... > Aquecedores elétricos de água... > Fornos de micro-ondas",
+      "chapter": 85,
+      "score": 0.0456,
+      "matched_by": ["fts"],
+      "notes": [
+        { "citation": "Capítulo 85, Nota 1", "kind": "chapter" },
+        { "citation": "Capítulo 85, Nota 2", "kind": "chapter" }
+      ]
+    }
+  ],
+  "sources": [
+    { "name": "ncm",  "declared_act": "Resolução Gecex nº 948/2026",
+      "downloaded_at": "2026-12-28T17:49:34Z", "indexed_at": "2026-12-29T19:30:12Z" },
+    { "name": "tipi", "valid_from": "2026-09-22", "valid_from_basis": "inferred",
+      "valid_from_act": "Ato Declaratório Executivo RFB nº 5, de 22 de setembro de 2026",
+      "indexed_at": "2026-12-29T19:30:15Z" }
+  ]
+}
+```
+
+**Candidates, not a classification.** No model decides anything here: it is ranked retrieval, and the name says so rather than promising what it does not deliver.
+
+**It does not return a rate.** That is the most important line in the design. A rate depends on the code being *right*, and these are ordered guesses — hanging a specific, confident number on an uncertain premise is the exact shape of the bug this project exists not to repeat. A client that picked a code calls `/ipi`.
+
+**The notes come from a chapter lookup, not from the ranking.** A note reads *"the present Chapter does not cover..."* and never names a product, so there is no signal linking "tênis de corrida" to the text of Note 1 of Chapter 64 — and no model invents a similarity that is not there. That is exactly why `note_recall` was zero while notes and codes competed in one ranking: it was the wrong race. Retrieve the code, then look up the chapter's notes. It is what a professional does.
+
+**`matched_by`, never a confidence score.** See *The measured baseline* below: full-text put the correct code first at 0.0737 on one query while trigram put cast-iron radiators first at 0.70. Which legs agreed is an observed fact; a percentage would be invented precision.
+
+**`path` and `description` are separate fields because they have different owners.** One is what the source published; the other is what we derived and what was actually matched.
+
+| Request | Response |
+|---|---|
+| a description that matches | `200` with ranked candidates |
+| a description that matches nothing | `200` with `unsupported: true` and `results: []` |
+| `{"query": ""}`, `"   "`, `"!!!"` | `400` — no term the search could use |
+| `{"query": 123}`, or no `query` at all | `400` with `reason: "empty_query"` |
+| `"limit"` outside 1–50, or not a number | `400` with `reason: "invalid_limit"` |
+| no source indexed yet | `503` with `reason: "no_index"` |
+
+**Finding nothing is a `200`, not a `404`.** The query was processed and the answer is "I do not know", which is an answer. A search that 404s on no results is confusing the absence of a result with the absence of a resource — and the `sources` block still matters there: knowing *which edition* found nothing is information.
+
 ---
 
 ## Sources
@@ -187,7 +245,8 @@ for that edition — deliberately.
 Then measure:
 
 ```bash
-mix ncm.eval                      # Portuguese full-text, the baseline
+mix ncm.eval                      # :fallback, the default
+mix ncm.eval --strategy fts       # the lexical leg alone
 mix ncm.eval --strategy hybrid    # fused with trigram
 mix ncm.eval --only-failures      # just the cases to read
 ```
@@ -308,6 +367,7 @@ unrepresentable.
 | `fts` | `tsvector` in Portuguese with accent folding; literal technical terms | spelling variants — `microondas` without the hyphen is one unknown lexeme |
 | `trigram` | `word_similarity` over folded text; typos and spelling | meaning — "cafezinho em cápsula" against "café torrado" scores 0.27 |
 | `hybrid` | fuses both by **RRF**, summing `1/(k + rank)` | — |
+| `fallback` | FTS, and trigram **only when FTS comes back empty** — the default | — |
 
 RRF fuses by **rank, not score**, because `ts_rank` and `word_similarity` do not
 live on the same scale; adding them would let the one with the wider range decide
@@ -328,7 +388,8 @@ written the way a person actually searches — brand names, slang, redundancy �
 the codes are verified against the ingested edition.
 
 ```
-mix ncm.eval --strategy hybrid
+mix ncm.eval                    # :fallback, the default
+mix ncm.eval --strategy hybrid  # to compare
 ```
 
 | strategy | recall@1 | @3 | @5 | @10 | MRR |
@@ -336,6 +397,27 @@ mix ncm.eval --strategy hybrid
 | `fts` | 0.27 | 0.47 | 0.53 | **0.60** | 0.37 |
 | `trigram` | 0.13 | 0.17 | 0.23 | 0.23 | 0.16 |
 | `hybrid` | **0.33** | 0.47 | 0.50 | 0.53 | **0.39** |
+| `fallback` | 0.27 | 0.47 | 0.53 | **0.60** | 0.37 |
+
+`fallback` is byte-identical to `fts` here, which is itself the finding: full-text
+never comes back empty on any of the 30 scenarios, so the net never fires. It is
+insurance against a failure mode this set does not contain — `microondas` without
+the hyphen is one unknown lexeme to full-text and nearly the same string to
+trigram.
+
+It is the default anyway, and the reason is qualitative rather than tabular.
+Measuring `"ventilador de parede"`, full-text puts the correct code first at
+**0.0737** and trigram puts "Radiadores de ferro fundido" first at **0.70** —
+because "parede" and "partes" share trigrams. Fusing always lets that noise into
+queries full-text already answers; using trigram only as a net keeps its coverage
+without its cost. Hybrid buys two scenarios at rank 1 and pays for them with
+demonstrated poisoning.
+
+**Score magnitude is not a quality signal**, and that example is why: a tenth of
+trigram's scale beat seventy percent of it. `ts_rank` normalizes by document
+length, and these paths average 291 characters, so 0.07 is a *typical hit* here.
+The API therefore reports `matched_by` — which legs agreed, an observed fact —
+and never a confidence percentage, which would be invented precision.
 
 Hybrid wins at the top of the list, FTS wins at depth. `note_recall` is **0.00**:
 all 526 notes are indexed and none reaches the top 10, because a note is
@@ -431,8 +513,12 @@ schema — the absence of a write path is what guarantees it can never disagree 
 - Lexical retrieval with three strategies — Portuguese full-text, trigram, and RRF fusion — with a
   **measured** baseline over 30 gold scenarios: `recall@10 = 0.60` (full-text) and `MRR = 0.39`
   (fusion), reproducible across runs and across result limits
+- `POST /api/v1/search`, returning ranked candidates with the notes that govern each one's chapter,
+  the editions the answer was assembled from, and an explicit `unsupported` when it does not know
 - `mix ncm.eval`, which refuses to report a number while any scenario still lacks its query
-- 321 tests across six layers — pure functions, parsers, context, schema/migration seam, worker, and
+- Ingestion and indexing on a daily schedule, with the indexing sweep as a net under the chained
+  job — a lost link would otherwise leave the search answering from the previous edition in silence
+- 377 tests across six layers — pure functions, parsers, context, schema/migration seam, worker, and
   HTTP contract, each verified by deliberately breaking the code it defends
 - CI on every push, running `mix ci`: compile with warnings as errors, formatting, unused deps, tests
 
@@ -443,10 +529,8 @@ schema — the absence of a write path is what guarantees it can never disagree 
   thresholds, not ranking
 - Retrieving the notes that justify a classification, which today never reach the top 10 because
   they compete with codes in a ranking the query is not about
-- Indexing triggered by the ingestion worker; today it has to be invoked by hand
 
 - `/compat` endpoints mirroring BrasilAPI's NCM shape, with contract tests and a staged routing flag
-- `POST /api/v1/search`, with citations and an explicit "I do not know" result
 - Precision alongside recall: today's metrics all measure finding, none measures how much noise came
   with it
 
@@ -464,10 +548,12 @@ share with everyday speech ("pasta de dente" against "Dentifrícios"), and crite
 expressed as quantities rather than words ("1200w" against "não superior a
 1.500 W").
 
-**The system cannot yet justify an answer.** All 526 TIPI notes are indexed and
-none of them reaches the top ten, because a note is normative prose that never
-names a product. Citing the rule that decides a classification is a requirement
-this project has not met, and the number that says so is in plain sight above.
+**A justification is attached, not retrieved.** `POST /search` returns the notes
+that govern each candidate's chapter, which is what a professional would consult —
+but it is a lookup keyed on the code, not evidence that those particular notes bear
+on that particular product. Ranked retrieval of notes still scores `note_recall =
+0.00`, because a note is normative prose that never names a product. The citation
+is real; the claim that it is the *relevant* citation is not yet earned.
 
 **The 30 gold answers are derived from the published nomenclature, not from
 official rulings.** They are auditable — anyone can check a code against the

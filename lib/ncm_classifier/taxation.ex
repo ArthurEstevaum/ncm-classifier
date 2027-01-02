@@ -65,7 +65,7 @@ defmodule NcmClassifier.Taxation do
          tipi_entry: tipi_entry,
          data_load: data_load,
          nomenclature: nomenclature(normalized_code, date),
-         notes: notes_for(data_load, tipi_entry.chapter),
+         notes: notes_for_chapter(data_load, tipi_entry.chapter),
          exceptions: exceptions_for(data_load, normalized_code)
        }}
     end
@@ -166,21 +166,36 @@ defmodule NcmClassifier.Taxation do
     end
   end
 
-  # As notas que governam o capítulo. Não existe nota "do código": nota pende de
-  # capítulo ou de seção, e é ela que determina a classificação — uma NC pode
-  # inclusive reduzir a alíquota que acabamos de devolver.
-  #
-  # O `select` traz só o que a citação precisa. Sem ele viria o `text` de cada
-  # nota, parágrafos inteiros, para a resposta descartar.
-  #
-  # Filtrar por `chapter` já deixa de fora as notas de seção, que têm `chapter`
-  # nulo: `tipi_entries` não guarda `section`, então o mapeamento capítulo→seção
-  # fica para quando o classificador precisar dele.
-  defp notes_for(%DataLoad{} = data_load, chapter) do
+  @doc """
+  As notas que governam um capítulo, na ordem do documento.
+
+  Não existe nota "do código": nota pende de capítulo ou de seção, e é ela que
+  determina a classificação — uma NC pode inclusive reduzir a alíquota que a
+  consulta acabou de devolver.
+
+  Pública porque dois caminhos precisam dela: a alíquota, para avisar que existe
+  NC no capítulo, e a busca, para justificar um candidato. E é **consulta por
+  capítulo**, não recuperação por similaridade: a nota nunca nomeia o produto, e
+  esperar que ela vença um ranqueamento sobre descrição de produto é o motivo de
+  `note_recall` ter dado zero.
+
+  O `select` traz só o que a citação precisa. Sem ele viria o `text` de cada nota,
+  parágrafos inteiros, para a resposta descartar.
+
+  Filtrar por `chapter` deixa de fora as notas de seção, que têm `chapter` nulo:
+  `tipi_entries` não guarda `section`, então o mapeamento capítulo→seção continua
+  pendente.
+  """
+  @spec notes_for_chapter(DataLoad.t(), integer() | [integer()]) :: [TipiNote.t()]
+  def notes_for_chapter(%DataLoad{} = data_load, chapter) when is_integer(chapter) do
+    notes_for_chapter(data_load, [chapter])
+  end
+
+  def notes_for_chapter(%DataLoad{} = data_load, chapters) when is_list(chapters) do
     Repo.all(
       from n in TipiNote,
-        where: n.data_load_id == ^data_load.id and n.chapter == ^chapter,
-        order_by: n.sequence,
+        where: n.data_load_id == ^data_load.id and n.chapter in ^chapters,
+        order_by: [asc: n.chapter, asc: n.sequence],
         select: [:kind, :section, :chapter, :number]
     )
   end
