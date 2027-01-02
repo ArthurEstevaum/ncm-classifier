@@ -47,7 +47,19 @@ defmodule Mix.Tasks.Ncm.Eval do
         Mix.shell().error("Nenhum cenário em #{file}.")
 
       {:ok, scenarios} ->
-        report(scenarios, limit, strategy, Keyword.get(opts, :only_failures, false))
+        case Enum.filter(scenarios, &(&1.query == "TODO")) do
+          [] ->
+            report(scenarios, limit, strategy, Keyword.get(opts, :only_failures, false))
+
+          pendentes ->
+            # Medir com consulta por escrever daria um número, e número errado que
+            # parece certo é pior do que não medir.
+            Mix.shell().error("""
+            #{length(pendentes)} de #{length(scenarios)} cenários ainda estão com `query: "TODO"`.
+
+            Falta escrever: #{pendentes |> Enum.map(& &1.id) |> Enum.join(", ")}
+            """)
+        end
 
       {:error, {:unreadable_scenarios, path, :enoent}} ->
         Mix.shell().error("""

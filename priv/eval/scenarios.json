@@ -1,0 +1,252 @@
+[
+  {
+    "id": "s01",
+    "query": "micro-ondas de cozinha",
+    "expected_code": "85165000",
+    "expected_notes": [],
+    "source": "NCM/TIPI 2026 — gabarito derivado do texto publicado, não de Solução de Consulta",
+    "comment": "Literal: a tabela nomeia o produto. Estabelece o piso e pega regressão."
+  },
+  {
+    "id": "s02",
+    "query": "secador de cabelo",
+    "expected_code": "85163100",
+    "expected_notes": [],
+    "source": "NCM/TIPI 2026 — gabarito derivado do texto publicado, não de Solução de Consulta",
+    "comment": "Literal."
+  },
+  {
+    "id": "s03",
+    "query": "cerveja heineken premium",
+    "expected_code": "22030000",
+    "expected_notes": [],
+    "source": "NCM/TIPI 2026 — gabarito derivado do texto publicado, não de Solução de Consulta",
+    "comment": "Literal, e a descrição é a posição inteira — sem desdobramento."
+  },
+  {
+    "id": "s04",
+    "query": "escova de escovar dente",
+    "expected_code": "96032100",
+    "expected_notes": [],
+    "source": "NCM/TIPI 2026 — gabarito derivado do texto publicado, não de Solução de Consulta",
+    "comment": "Literal, em capítulo residual de 'escovas' que junta coisas muito diferentes."
+  },
+  {
+    "id": "s05",
+    "query": "óculos escuros de praia",
+    "expected_code": "90041000",
+    "expected_notes": [],
+    "source": "NCM/TIPI 2026 — gabarito derivado do texto publicado, não de Solução de Consulta",
+    "comment": "Literal, mas o capítulo 90 é de instrumentos — vizinhança improvável."
+  },
+  {
+    "id": "s06",
+    "query": "fralda pampers",
+    "expected_code": "96190000",
+    "expected_notes": [],
+    "source": "NCM/TIPI 2026 — gabarito derivado do texto publicado, não de Solução de Consulta",
+    "comment": "Literal, e a posição junta absorvente, fralda e cueiro numa linha só."
+  },
+  {
+    "id": "s07",
+    "query": "pasta de dente",
+    "expected_code": "33061000",
+    "expected_notes": [],
+    "source": "NCM/TIPI 2026 — gabarito derivado do texto publicado, não de Solução de Consulta",
+    "comment": "Paráfrase: a tabela diz 'Dentifrícios'. Ninguém procura por isso."
+  },
+  {
+    "id": "s08",
+    "query": "ar condicionado split",
+    "expected_code": "84151011",
+    "expected_notes": [],
+    "source": "NCM/TIPI 2026 — gabarito derivado do texto publicado, não de Solução de Consulta",
+    "comment": "Paráfrase: 'Do tipo split-system'. Termo de engenharia dentro do código."
+  },
+  {
+    "id": "s09",
+    "query": "celular",
+    "expected_code": "85171431",
+    "expected_notes": [],
+    "source": "NCM/TIPI 2026 — gabarito derivado do texto publicado, não de Solução de Consulta",
+    "comment": "Paráfrase: 'Portáteis' sob 'De redes celulares'. Nada diz 'celular' no nível folha."
+  },
+  {
+    "id": "s10",
+    "query": "notebook slim fullhd 14 polegadas",
+    "expected_code": "84713012",
+    "expected_notes": [],
+    "source": "NCM/TIPI 2026 — gabarito derivado do texto publicado, não de Solução de Consulta",
+    "comment": "Paráfrase e limiar juntos: 'peso inferior a 3,5 kg, tela superior a 140 cm2'."
+  },
+  {
+    "id": "s11",
+    "query": "café em grãos torrado",
+    "expected_code": "09012100",
+    "expected_notes": [],
+    "source": "NCM/TIPI 2026 — gabarito derivado do texto publicado, não de Solução de Consulta",
+    "comment": "Paráfrase: a folha diz só 'Não descafeinado'; o produto está no caminho."
+  },
+  {
+    "id": "s12",
+    "query": "café instantâneo",
+    "expected_code": "21011110",
+    "expected_notes": [],
+    "source": "NCM/TIPI 2026 — gabarito derivado do texto publicado, não de Solução de Consulta",
+    "comment": "Par do s11 em outro capítulo: solúvel é extrato, não café. Mede se a busca separa."
+  },
+  {
+    "id": "s13",
+    "query": "cavalo puro sangue reprodutor",
+    "expected_code": "01012100",
+    "expected_notes": [],
+    "source": "NCM/TIPI 2026 — gabarito derivado do texto publicado, não de Solução de Consulta",
+    "comment": "Paráfrase: 'Reprodutores de raça pura'. A espécie só aparece no ancestral."
+  },
+  {
+    "id": "s14",
+    "query": "comprimido remédio",
+    "expected_code": "30049099",
+    "expected_notes": [],
+    "source": "NCM/TIPI 2026 — gabarito derivado do texto publicado, não de Solução de Consulta",
+    "comment": "Residual: a descrição inteira é 'Outros'. Só o caminho distingue de outros 1.672."
+  },
+  {
+    "id": "s15",
+    "query": "cacau em pó",
+    "expected_code": "18050000",
+    "expected_notes": [],
+    "source": "NCM/TIPI 2026 — gabarito derivado do texto publicado, não de Solução de Consulta",
+    "comment": "Literal com posição própria: 'Cacau em pó, sem adição de açúcar' é a 18.05, não um residual da 18.06. Vizinha da 1806.10, que é o mesmo pó com açúcar."
+  },
+  {
+    "id": "s16",
+    "query": "barra de sabão",
+    "expected_code": "34011900",
+    "expected_notes": [],
+    "source": "NCM/TIPI 2026 — gabarito derivado do texto publicado, não de Solução de Consulta",
+    "comment": "Residual, e a fronteira é o uso: 3401.11 é sabão de toucador, 3401.19 é o resto. 'Barra de sabão' é de lavar roupa, não sabonete."
+  },
+  {
+    "id": "s17",
+    "query": "sandália havaianas",
+    "expected_code": "64029990",
+    "expected_notes": [],
+    "source": "NCM/TIPI 2026 — gabarito derivado do texto publicado, não de Solução de Consulta",
+    "comment": "Residual: 'Outro', no singular — variação de redação da própria fonte."
+  },
+  {
+    "id": "s18",
+    "query": "estante madeira",
+    "expected_code": "94036000",
+    "expected_notes": [],
+    "source": "NCM/TIPI 2026 — gabarito derivado do texto publicado, não de Solução de Consulta",
+    "comment": "Residual nomeado: 'Outros móveis de madeira'. Meio-termo entre literal e 'Outros'."
+  },
+  {
+    "id": "s19",
+    "query": "suco de laranja natural",
+    "expected_code": "20091200",
+    "expected_notes": [],
+    "source": "NCM/TIPI 2026 — gabarito derivado do texto publicado, não de Solução de Consulta",
+    "comment": "Limiar: 'valor Brix não superior a 20'. O número precisa sobreviver à recuperação."
+  },
+  {
+    "id": "s20",
+    "query": "vinho tinto 750ml",
+    "expected_code": "22042100",
+    "expected_notes": [],
+    "source": "NCM/TIPI 2026 — gabarito derivado do texto publicado, não de Solução de Consulta",
+    "comment": "Limiar de embalagem: 'recipientes de capacidade não superior a 2 l'."
+  },
+  {
+    "id": "s21",
+    "query": "aspirador 1200w",
+    "expected_code": "85081100",
+    "expected_notes": [],
+    "source": "NCM/TIPI 2026 — gabarito derivado do texto publicado, não de Solução de Consulta",
+    "comment": "Limiar duplo: potência ate 1.500 W e reservatorio ate 20 l."
+  },
+  {
+    "id": "s22",
+    "query": "microventilador eletrônica",
+    "expected_code": "84145910",
+    "expected_notes": [],
+    "source": "NCM/TIPI 2026 — gabarito derivado do texto publicado, não de Solução de Consulta",
+    "comment": "Limiar em unidade de área: 'carcaça inferior a 90 cm2'."
+  },
+  {
+    "id": "s23",
+    "query": "motor 3.0 caminhonete diesel",
+    "expected_code": "84082030",
+    "expected_notes": [],
+    "source": "NCM/TIPI 2026 — gabarito derivado do texto publicado, não de Solução de Consulta",
+    "comment": "Limiar em faixa: cilindrada entre 2.500 e 3.500 cm3."
+  },
+  {
+    "id": "s24",
+    "query": "leite de amêndoa",
+    "expected_code": "22029900",
+    "expected_notes": [
+      "Capítulo 22, Nota 1"
+    ],
+    "source": "NCM/TIPI 2026 — gabarito derivado do texto publicado, não de Solução de Consulta",
+    "comment": "A Nota 1 do Cap. 22 exclui produtos que iriam para outros capítulos."
+  },
+  {
+    "id": "s25",
+    "query": "tênis corrida",
+    "expected_code": "64041100",
+    "expected_notes": [
+      "Capítulo 64, Nota 1"
+    ],
+    "source": "NCM/TIPI 2026 — gabarito derivado do texto publicado, não de Solução de Consulta",
+    "comment": "A Nota 1 do Cap. 64 exclui artigos descartáveis de cobrir os pés."
+  },
+  {
+    "id": "s26",
+    "query": "bolsa feminina plástico",
+    "expected_code": "42022210",
+    "expected_notes": [
+      "Capítulo 42, Nota 3"
+    ],
+    "source": "NCM/TIPI 2026 — gabarito derivado do texto publicado, não de Solução de Consulta",
+    "comment": "A Nota 3 delimita o que a posição 42.02 não compreende."
+  },
+  {
+    "id": "s27",
+    "query": "wafer com recheio",
+    "expected_code": "19053200",
+    "expected_notes": [
+      "Capítulo 19, Nota 1"
+    ],
+    "source": "NCM/TIPI 2026 — gabarito derivado do texto publicado, não de Solução de Consulta",
+    "comment": "A Nota 1 do Cap. 19 trata de produtos recheados."
+  },
+  {
+    "id": "s28",
+    "query": "organizador de gaveta de plástico",
+    "expected_code": "39269090",
+    "expected_notes": [
+      "Capítulo 39, Nota 2"
+    ],
+    "source": "NCM/TIPI 2026 — gabarito derivado do texto publicado, não de Solução de Consulta",
+    "comment": "A Nota 2 do Cap. 39 exclui uma lista longa de artigos de plástico."
+  },
+  {
+    "id": "s29",
+    "query": "camiseta em algodão",
+    "expected_code": "61091000",
+    "expected_notes": [],
+    "source": "NCM/TIPI 2026 — gabarito derivado do texto publicado, não de Solução de Consulta",
+    "comment": "Par com s30: malha (Cap. 61) contra tecido plano (Cap. 62). Mede precisão."
+  },
+  {
+    "id": "s30",
+    "query": "calça masculina em algodão",
+    "expected_code": "62034200",
+    "expected_notes": [],
+    "source": "NCM/TIPI 2026 — gabarito derivado do texto publicado, não de Solução de Consulta",
+    "comment": "Par com s29. A diferença é a construção do tecido, não o material."
+  }
+]

@@ -65,6 +65,26 @@ defmodule NcmClassifier.Retrieval do
   Busca nas edições **indexadas** de cada fonte, não nas mais recentes: carga
   ingerida e ainda não indexada não tem conteúdo, e responder pela anterior sem
   dizer traria de volta o problema da edição errada.
+
+  ## O desempate não é detalhe
+
+  `ts_rank` empata muito neste corpus: numa consulta medida, 4 chunks dividiam a
+  primeira pontuação, 6 a segunda, 19 a terceira e 82 a quarta. Sem critério de
+  desempate o Postgres devolve quem quiser — e muda conforme o `LIMIT`, porque o
+  planejador troca de estratégia de ordenação. Medindo a mesma coisa com limites
+  5, 10 e 20, o número de acertos em primeiro lugar deu 8, 10 e 7.
+
+  O desempate é em três níveis:
+
+    1. **código mais longo primeiro** — entre dois chunks igualmente pontuados, o
+       de nível mais profundo é o mais específico, e especificidade é o que a
+       tarefa pede. Quem pergunta por um produto quer o item de 8 dígitos, não a
+       posição de 4 que o contém.
+    2. **`nulls last`** porque nota não tem código. Sem isso o `DESC` do Postgres
+       traria os nulos primeiro e toda nota subiria ao topo de cada bloco de
+       empate — competindo com códigos numa disputa que não é dela.
+    3. **`id`** para fechar: arbitrário, mas garante reprodutibilidade, e sem
+       reprodutibilidade a métrica não significa nada.
   """
   @spec search(String.t(), keyword()) :: [result()]
   def search(query, opts \\ []) when is_binary(query) do
@@ -94,7 +114,11 @@ defmodule NcmClassifier.Retrieval do
             # caminho de escrita é o que garante que ela e `content` nunca
             # discordem.
             where: fragment("content_tsv @@ to_tsquery('portuguese_unaccent', ?)", ^terms),
-            order_by: [desc: selected_as(:score)],
+            order_by: [
+              desc: selected_as(:score),
+              desc_nulls_last: fragment("length(?)", n.code),
+              asc: c.id
+            ],
             limit: ^limit,
             select: %{
               citation: c.citation,
@@ -147,7 +171,11 @@ defmodule NcmClassifier.Retrieval do
         # caracteres de caminho contra 12 de consulta dá semelhança perto de zero.
         # `word_similarity` compara a consulta contra as palavras de dentro.
         where: fragment("? <% ?", ^folded, c.content_folded),
-        order_by: [desc: selected_as(:score)],
+        order_by: [
+          desc: selected_as(:score),
+          desc_nulls_last: fragment("length(?)", n.code),
+          asc: c.id
+        ],
         limit: ^limit,
         select: %{
           citation: c.citation,
@@ -199,7 +227,7 @@ defmodule NcmClassifier.Retrieval do
       {result, _position} = hd(entries)
       %{result | score: score}
     end)
-    |> Enum.sort_by(& &1.score, :desc)
+    |> Enum.sort_by(&{-&1.score, &1.citation})
   end
 
   @doc """

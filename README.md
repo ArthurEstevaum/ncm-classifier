@@ -10,7 +10,7 @@ A Brazilian tax-code API in Elixir that answers **from a specific edition of an 
 
 Given a product description in Portuguese, it will classify it into an NCM code using retrieval over the official sources, cite the passages it used, and resolve the IPI rate for a given date. Every answer carries the edition of the source it came from, so the claim can be checked against the act it cites.
 
-> **Status:** under construction, built in the open. Ingestion and code lookup work end to end; retrieval and classification are next. See [Status](#status) for the honest breakdown.
+> **Status:** under construction, built in the open. Ingestion, code lookup and IPI rates work end to end; retrieval has a measured baseline and classification is next. See [Status](#status) for the honest breakdown.
 
 ---
 
@@ -123,7 +123,7 @@ Every source is downloaded, checksummed and stored as a dated edition. Nothing i
 |---|---|---|---|
 | [NCM — Portal Único Siscomex](https://portalunico.siscomex.gov.br/classif/api/publico/nomenclatura/download/json) | JSON | 15,157 codes with hierarchy, validity dates and originating act | **ingested** |
 | [TIPI — Receita Federal](https://www.gov.br/receitafederal/pt-br/acesso-a-informacao/legislacao/tipi-tabela-de-incidencia-do-imposto-sobre-produtos-industrializados) | DOCX | IPI rates per code, plus the interpretation rules (RGI 1–6) and section and chapter notes | **rates ingested** (chapters 22 and 85); **all 526 notes ingested**, for every chapter and section |
-| [NESH — Receita Federal](https://www.gov.br/receitafederal/pt-br/assuntos/aduana-e-comercio-exterior/classificacao-fiscal-de-mercadorias/notas-explicativas-do-sistema-harmonizado) | PDF | Explanatory notes for the RGI and for each heading | planned |
+| [NESH — Receita Federal](https://www.gov.br/receitafederal/pt-br/assuntos/aduana-e-comercio-exterior/classificacao-fiscal-de-mercadorias/notas-explicativas-do-sistema-harmonizado) | PDF | Explanatory notes for the RGI and for each heading | planned — and the measurement now points straight at it |
 
 The edition currently ingested in development:
 
@@ -172,6 +172,25 @@ Then trigger an ingestion:
 ```
 
 A full ingestion downloads 3 MB from the Receita, then parses 15,157 records and writes them in batches of 1,000 — the parse and write take about 1.3 seconds; the download is whatever the Receita gives you that day.
+
+Ingesting does not make a load searchable. Build its corpus as a second step:
+
+```elixir
+NcmClassifier.Repo.get!(NcmClassifier.Sources.DataLoad, load_id)
+|> NcmClassifier.Retrieval.index_load()
+```
+
+That assembles 15,157 ancestor paths in about 400 ms and writes the chunks in
+roughly 3 seconds, then stamps `indexed_at`. Until it runs, search does not answer
+for that edition — deliberately.
+
+Then measure:
+
+```bash
+mix ncm.eval                      # Portuguese full-text, the baseline
+mix ncm.eval --strategy hybrid    # fused with trigram
+mix ncm.eval --only-failures      # just the cases to read
+```
 
 ---
 
@@ -224,6 +243,131 @@ A load is opened, its rows are written, and only then is it marked complete — 
 
 ---
 
+## Retrieval
+
+### The corpus is the citable unit, not a token window
+
+A chunk here is one **citable unit** of a source: an NCM code with the full text
+of its ancestors, or a TIPI note with its sub-items. Cutting by token count would
+destroy the citation, which is the whole deliverable.
+
+For NCM codes that matters more than it sounds. The published description of a
+code does not stand on its own:
+
+```
+0101      Cavalos, asininos e muares, vivos.
+01012     - Cavalos:
+01012100  -- Reprodutores de raça pura
+```
+
+The dashes are the source saying "I depend on what came before". And the extreme
+case is not rare: **the entire description of 1,673 codes is the word "Outros"**,
+over 3,200 counting variants. Indexing the raw column would produce thousands of
+identical entries — not a quality problem, an index that cannot work.
+
+So `content` is derived text: the ancestor path, assembled at indexing time,
+with the hierarchy markers stripped because the path now carries them.
+
+```
+Animais vivos. > Cavalos, asininos e muares, vivos. > Cavalos > Reprodutores de raça pura
+```
+
+**15,157 codes, 15,157 distinct paths.** Zero collisions.
+
+Stripping the markup is not cosmetic either. The Receita's JSON embeds HTML for
+scientific names and formulas, and removing the tag while keeping the content
+reassembles the formula: `Fe<sub>2</sub>O<sub>3</sub>` becomes `Fe2O3`, which is
+what a person would actually type. Leaving the tag in makes the index store `fe`,
+`2`, `o` and `3` as separate tokens, and nobody finds the compound.
+
+### Indexed is not the same as ingested
+
+Building the corpus cannot happen inside the ingestion transaction, which must
+stay atomic and fast. So it is a second step, and `data_loads` carries a third
+timestamp beside the other two:
+
+```
+downloaded_at   when the file was fetched
+completed_at    when the data landed, whole
+indexed_at      when it became searchable
+```
+
+Search resolves the most recently **indexed** edition of each source, not the most
+recent one. An edition that is ingested and not yet indexed has no content, and
+answering from the previous one without saying so would bring the wrong-edition
+problem back through another door.
+
+The chunk's foreign keys are **composite** — they include `data_load_id` — so a
+chunk of one edition pointing at a row of another is not checked, it is
+unrepresentable.
+
+### Three strategies, and the reason there are three is measured
+
+| strategy | what it covers | what it misses |
+|---|---|---|
+| `fts` | `tsvector` in Portuguese with accent folding; literal technical terms | spelling variants — `microondas` without the hyphen is one unknown lexeme |
+| `trigram` | `word_similarity` over folded text; typos and spelling | meaning — "cafezinho em cápsula" against "café torrado" scores 0.27 |
+| `hybrid` | fuses both by **RRF**, summing `1/(k + rank)` | — |
+
+RRF fuses by **rank, not score**, because `ts_rank` and `word_similarity` do not
+live on the same scale; adding them would let the one with the wider range decide
+alone.
+
+Accent folding happens twice, in two different ways, for a reason. For
+`tsvector` it lives in a custom search configuration, because `to_tsvector` with a
+constant configuration is `IMMUTABLE` and can therefore feed a generated column.
+For trigram it happens in Elixir at indexing time, because `unaccent()` is
+`STABLE` and Postgres refuses it in an index expression — and wrapping it in a
+function declared `IMMUTABLE`, which is the workaround you find online, is a lie
+about volatility that corrupts the index the day the dictionary changes.
+
+### The measured baseline
+
+30 scenarios with gold answers, `priv/eval/scenarios.json`. The queries are
+written the way a person actually searches — brand names, slang, redundancy — and
+the codes are verified against the ingested edition.
+
+```
+mix ncm.eval --strategy hybrid
+```
+
+| strategy | recall@1 | @3 | @5 | @10 | MRR |
+|---|---|---|---|---|---|
+| `fts` | 0.27 | 0.47 | 0.53 | **0.60** | 0.37 |
+| `trigram` | 0.13 | 0.17 | 0.23 | 0.23 | 0.16 |
+| `hybrid` | **0.33** | 0.47 | 0.50 | 0.53 | **0.39** |
+
+Hybrid wins at the top of the list, FTS wins at depth. `note_recall` is **0.00**:
+all 526 notes are indexed and none reaches the top 10, because a note is
+normative prose that never names the product. The system classifies without
+being able to justify, and that gap is structural, not a ranking failure.
+
+**The gold answers are derived from the published nomenclature, not from a
+Solução de Consulta.** For "forno de micro-ondas" the code is what the table says,
+with no interpretation, and anyone can check it. What this set does not contain
+is a genuinely contested case, which is what an official ruling resolves.
+
+### Two things measuring found that reading would not
+
+**The baseline was filtering, not ranking.** `plainto_tsquery` joins terms with
+`AND`. `"forno de micro-ondas"` found the right code and `"forno de micro-ondas
+para cozinha"` found **nothing**, because no chunk contains "cozinha" — and a
+human product description always has a word the nomenclature does not use.
+Switching to `OR` with `ts_rank` took recall@10 from 0.14 to 0.50 on the probe
+set. The single largest gain of the night was one line of query semantics, not a
+new technology.
+
+**Ties made the metric unreproducible.** `ts_rank` produces large tie groups on
+this corpus — in one measured query, 4 chunks shared the top score, 6 the next, 19
+the next, 82 the next. With no tiebreaker, Postgres returns whichever it likes,
+and the choice changes with the `LIMIT` because the planner switches sort
+strategies. Measuring the same thing at limits 5, 10 and 20 gave 8, 10 and 7 hits
+at rank 1. Breaking ties by **deepest code first** fixed both the stability and
+the numbers: between two equally scored chunks, the more specific one is what the
+task asks for, and every metric improved.
+
+---
+
 ## Architecture
 
 ```
@@ -233,9 +377,18 @@ Oban (queue: ingestion, limit 1)
        └─ Sources.ingest_ncm  transaction: open load → parse → batch insert → complete
             └─ Sources.NcmParser   pure: JSON in, rows out; aborts on the first bad record
 
+Retrieval (second step, its own transaction)
+  └─ Retrieval.index_load     reads and builds outside, writes and stamps inside
+       ├─ Nomenclature.CodePath   pure: code + descriptions in, ancestor path out
+       └─ Retrieval.Folding       pure: accent and case folding for trigram
+
 Phoenix (JSON only)
-  └─ NcmController → Sources.get_ncm_code → NcmJSON
-                   └─ FallbackController   maps domain errors to HTTP status
+  ├─ NcmController  → Sources.get_ncm_code → NcmJSON
+  ├─ TipiController → Taxation.rate_for    → TipiJSON
+  └─ FallbackController   maps domain errors to HTTP status
+
+mix ncm.eval
+  └─ Evaluation.run → Retrieval.search → Evaluation.metrics
 ```
 
 Four things are deliberate here.
@@ -247,6 +400,12 @@ Four things are deliberate here.
 **Failures are classified once, at the boundary.** The worker translates domain errors into Oban's vocabulary (`:cancel` for a changed source format, retry for a timeout, success for "nothing to do"); the fallback controller translates the same errors into HTTP status. Each layer names what it knows; the edge translates.
 
 **Bulk writes skip changesets, so validation moves up.** `insert_all` does not cast or validate, which is why the parser is the validation gate and the database constraints are the backstop.
+
+**Derived text is derived in exactly one place.** The ancestor path and the folded
+text are pure functions, unit-tested and mutation-tested without a database, and
+every write path calls the same one. `content_tsv` is not even declared in the
+schema — the absence of a write path is what guarantees it can never disagree with
+`content`.
 
 ---
 
@@ -266,21 +425,54 @@ Four things are deliberate here.
   archived file never answers for today
 - Overlapping validity forbidden by an exclusion constraint, not by application code
 - Ingestion failures classified into retry / cancel / nothing-to-do, per source
-- 221 tests across five layers — pure parsers, context, schema/migration seam, worker, and HTTP
-  contract, each verified by deliberately breaking the code it defends
+- A retrievable corpus of 15,683 chunks per edition, each carrying the citation that identifies it,
+  with the NCM's ancestor path assembled so that 1,673 codes described only as "Outros" become
+  distinguishable
+- Lexical retrieval with three strategies — Portuguese full-text, trigram, and RRF fusion — with a
+  **measured** baseline over 30 gold scenarios: `recall@10 = 0.60` (full-text) and `MRR = 0.39`
+  (fusion), reproducible across runs and across result limits
+- `mix ncm.eval`, which refuses to report a number while any scenario still lacks its query
+- 321 tests across six layers — pure functions, parsers, context, schema/migration seam, worker, and
+  HTTP contract, each verified by deliberately breaking the code it defends
 - CI on every push, running `mix ci`: compile with warnings as errors, formatting, unused deps, tests
 
 **Next**
 
+- Embeddings behind a behaviour, with pgvector, measured against the same 30 scenarios — the bar to
+  beat is `recall@10 = 0.60` with `MRR = 0.39`, and the remaining failures are vocabulary and
+  thresholds, not ranking
+- Retrieving the notes that justify a classification, which today never reach the top 10 because
+  they compete with codes in a ranking the query is not about
+- Indexing triggered by the ingestion worker; today it has to be invoked by hand
+
 - `/compat` endpoints mirroring BrasilAPI's NCM shape, with contract tests and a staged routing flag
-- Chunking, embeddings and hybrid retrieval; answers with citations and an explicit "unsupported" result
-- An evaluation suite measuring retrieval recall, code accuracy, citation precision and abstention
+- `POST /api/v1/search`, with citations and an explicit "I do not know" result
+- Precision alongside recall: today's metrics all measure finding, none measures how much noise came
+  with it
 
 ---
 
 ## Limits
 
 This is not tax advice. A suggested classification must be reviewed by a competent professional — the Receita Federal says the same about the suggestions its own Classif tool produces. The IPI rates reached by this API are only as current as the edition it last ingested, and the API tells you which edition that is precisely so the claim can be checked.
+
+**Retrieval finds the right code for about three fifths of the test queries.** That
+is the measured number, not a target: `recall@10 = 0.60` means two in five natural
+product descriptions do not surface the correct code at all within ten results.
+The failures are concentrated in two places — vocabulary the nomenclature does not
+share with everyday speech ("pasta de dente" against "Dentifrícios"), and criteria
+expressed as quantities rather than words ("1200w" against "não superior a
+1.500 W").
+
+**The system cannot yet justify an answer.** All 526 TIPI notes are indexed and
+none of them reaches the top ten, because a note is normative prose that never
+names a product. Citing the rule that decides a classification is a requirement
+this project has not met, and the number that says so is in plain sight above.
+
+**The 30 gold answers are derived from the published nomenclature, not from
+official rulings.** They are auditable — anyone can check a code against the
+table — but they under-represent the genuinely contested cases that a Solução de
+Consulta exists to resolve.
 
 ---
 
